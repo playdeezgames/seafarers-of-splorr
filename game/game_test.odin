@@ -2352,7 +2352,9 @@ encounter_state_round_trips :: proc(t: ^testing.T) {
 	defer free(h)
 	title(h, 3)
 	testing.expect_value(t, save_decode(h, buf[:]), Load_Error.None)
-	testing.expect(t, h.foe == g.foe)
+	hf, gf := h.foe, g.foe
+	hf.odds, gf.odds = 0, 0 // the odds are not saved; loading works them out again
+	testing.expect(t, hf == gf)
 	testing.expect(t, h.cargo == g.cargo)
 	do_cmd(h, .Continue, 0)
 	testing.expect_value(t, h.sub, Sub.Encounter) // it waits for you
@@ -3656,4 +3658,131 @@ qa_pass_round_trips :: proc(t: ^testing.T) {
 	bad := buf
 	bad[SAVE_V13_SIZE] = 32
 	testing.expect_value(t, save_decode(h, bad[:]), Load_Error.Range)
+}
+
+// The second QA pass (November 29, 2026).
+
+@(test)
+businesses_have_upkeep :: proc(t: ^testing.T) {
+	g := new(Game)
+	defer free(g)
+	trading_post(g)
+	g.weather_off = true
+	g.rations = 100_000
+	g.has_business[0], g.business_good[0] = true, .Flour
+	g.money = business_price(g, 0) + 5000
+	do_cmd(g, .Back, 0)
+	do_cmd(g, .Open, int(Sub.Business))
+	do_cmd(g, .Buy_Business, 0)
+	testing.expect(t, g.owned[0])
+	testing.expect_value(t, g.business_since[0], g.turn)
+	testing.expect_value(t, business_upkeep(g, 0), BUSINESS_UPKEEP)
+	// The upkeep rises with the years owned.
+	g.business_since[0] = g.turn - 3 * YEAR_TURNS
+	testing.expect_value(t, business_upkeep(g, 0), BUSINESS_UPKEEP + 3 * BUSINESS_UPKEEP_RISE)
+	// Bad months come about one in BUSINESS_BAD_ODDS.
+	g.business_since[0] = g.turn
+	bad := 0
+	for _ in 0 ..< 240 * MONTH_TURNS {
+		tick(g, false)
+		g.satiety, g.health = STAT_MAX, STAT_MAX
+		g.money = 5000
+		if g.turn % MONTH_TURNS == 1 && g.business_bad[0] {bad += 1}
+		g.business_since[0] = g.turn // keep the upkeep low for this count
+	}
+	testing.expect(t, bad > 240 / BUSINESS_BAD_ODDS / 2 && bad < 240 * 2 / BUSINESS_BAD_ODDS)
+	// Upkeep you cannot pay loses it.
+	for g.turn % MONTH_TURNS != 0 {tick(g, false)} // upkeep falls due on the tick at a month's turn
+	g.money = 0
+	tick(g, false)
+	testing.expect(t, !g.owned[0])
+	testing.expect_value(t, g.business_paid[0], 0)
+}
+
+@(test)
+a_sold_business_still_saves :: proc(t: ^testing.T) {
+	g := new(Game)
+	defer free(g)
+	trading_post(g)
+	g.weather_off = true
+	g.has_business[0], g.business_good[0] = true, .Flour
+	g.money = business_price(g, 0) + 1000
+	do_cmd(g, .Back, 0)
+	do_cmd(g, .Open, int(Sub.Business))
+	do_cmd(g, .Buy_Business, 0)
+	for _ in 0 ..< MONTH_TURNS + 5 {tick(g, false)}
+	testing.expect(t, g.business_paid[0] != 0)
+	do_cmd(g, .Sell_Business, 0)
+	testing.expect_value(t, g.business_paid[0], 0)
+	buf: [SAVE_SIZE]u8
+	save_encode(g, &buf)
+	h := new(Game)
+	defer free(h)
+	testing.expect_value(t, save_decode(h, buf[:]), Load_Error.None)
+}
+
+@(test)
+fight_odds_on_the_card :: proc(t: ^testing.T) {
+	g := new(Game)
+	defer free(g)
+	title(g, 9)
+	voyage(g) // the captain alone
+	do_cmd(g, .Undock, 0)
+	state := g.rng.state
+	g.foe = {kind = .Pirates, hp = 60, hp_max = 60, state = .Close, strength = fighting_strength(g)}
+	alone := fight_odds(g)
+	testing.expect_value(t, g.rng.state, state) // the practice fights leave the real dice alone
+	testing.expect_value(t, g.foe.hp, 60)
+	testing.expect(t, alone < 35)
+	testing.expect_value(t, odds_word(alone), "poor")
+	// With a strong crew the odds are better.
+	for k in 1 ..< 6 {
+		g.crew[k] = {name_seed = u32(k), hp = STAT_MAX}
+		for s in Skill {g.crew[k].skills[s] = 80}
+	}
+	g.n_crew = 6
+	g.foe.strength = fighting_strength(g)
+	testing.expect(t, fight_odds(g) >= 70)
+	// The card's odds are kept up to date as the fight goes.
+	end_encounter(g)
+	begin_encounter(g, .Pirates)
+	testing.expect(t, g.foe.odds >= 70)
+}
+
+@(test)
+quiet_port_countdown :: proc(t: ^testing.T) {
+	g := new(Game)
+	defer free(g)
+	busy_port(g)
+	do_cmd(g, .Undock, 0)
+	do_cmd(g, .Dock, NO_ISLAND)
+	testing.expect(t, g.quiet_port)
+	testing.expect_value(t, port_wait(g, 0), PORT_REFRESH - 2)
+	testing.expect_value(t, log_line(g, LOG_LINES - 1), "new business in 18 turns.")
+}
+
+@(test)
+second_qa_round_trips :: proc(t: ^testing.T) {
+	g := new(Game)
+	defer free(g)
+	title(g, 12)
+	voyage(g)
+	g.turn = 900
+	for i in 0 ..< g.n_islands {
+		if g.has_business[i] {
+			g.owned[i] = true
+			g.business_paid[i] = -321
+			g.business_since[i] = 400
+			g.business_bad[i] = true
+			break
+		}
+	}
+	buf: [SAVE_SIZE]u8
+	save_encode(g, &buf)
+	h := new(Game)
+	defer free(h)
+	testing.expect_value(t, save_decode(h, buf[:]), Load_Error.None)
+	testing.expect(t, h.business_paid == g.business_paid)
+	testing.expect(t, h.business_since == g.business_since)
+	testing.expect(t, h.business_bad == g.business_bad)
 }

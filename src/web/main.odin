@@ -441,7 +441,8 @@ draw_cargo :: proc(g: ^game.Game, y0: f32) {
 	}
 	y = min(y, game.LOGICAL_H - 2 * f32(game.LINE)) + f32(game.LINE)
 	draw_text(8, y, fmt.bprintf(buf[:], "Rations %d (%d t)", g.rations, game.ration_tons(g.rations)), DIM, 1, false)
-	if total > 0 {draw_text(160, y, fmt.bprintf(buf[:], "Worth %d at base", total), DIM, 1, false)}
+	// What it would sell for at the nearest island that buys it, as the score counts it (the second QA pass).
+	if total > 0 {draw_text(160, y, fmt.bprintf(buf[:], "Would sell for %d", game.cargo_worth(g)), DIM, 1, false)}
 	// Treasure maps (Phase 11): pieces held of each wreck's.
 	n := 0
 	for w in 0 ..< game.WRECKS {n += card(g.wreck_state[w].pieces)}
@@ -654,8 +655,15 @@ draw_encounter :: proc(g: ^game.Game) {
 		.Merfolk = "Merfolk surface, curious. They trade pearls and coral, and pay well for goods.",
 	}
 	y := draw_text_wrapped(X + 8, Y + 32, W - 16, BLURB[f.kind], WHITE)
+	// The odds in a quick fight, from practice fights on a copy of the game (the second QA pass).
+	odds_line :: proc(f: game.Encounter) {
+		buf: [48]u8
+		colour: u32 = f.odds >= 70 ? GOLD : (f.odds >= 35 ? WHITE : RED)
+		draw_text(X + 8, Y + H - 52, fmt.bprintf(buf[:], "Your odds in a fight: %s (%d%%)", game.odds_word(f.odds), f.odds), colour, 1, false)
+	}
 	if f.state == .Distant {
 		draw_text_wrapped(X + 8, y + 6, W - 16, "Your lookout saw it in time: you can steer away.", DIM)
+		if f.kind != .Merfolk {odds_line(f)}
 		return
 	}
 	if f.kind == .Merfolk && !f.hostile {
@@ -675,6 +683,7 @@ draw_encounter :: proc(g: ^game.Game) {
 		if most > 0 {fill_rect(x + 70, y - 7, 110 * f32(clamp(v, 0, most)) / f32(most), 6, colour, 1)}
 		draw_text(x + 184, y, fmt.bprintf(buf[:], "%d", v), WHITE, 1, false)
 	}
+	odds_line(f)
 	y = Y + H - 34
 	bar(X + 8, y, f.kind == .Pirates || f.kind == .Merfolk ? "Them" : "It", f.hp, f.hp_max, RED)
 	bar(X + 8, y + 16, "Your crew", game.fighting_strength(g), max(f.strength, 1), GOLD)
@@ -981,7 +990,7 @@ draw_panel :: proc(g: ^game.Game) {
 			draw_text(tx, 14, g.owned[i] ? "Your business" : "A business for sale", GOLD, 1, false)
 			draw_text(tx, 28, fmt.bprintf(buf[:], "%s: %d %s a month", game.BUSINESS_NAMES[good], game.business_output(good), game.GOODS[good].name), WHITE, 1, false)
 			if g.owned[i] {
-				draw_text(tx, 42, fmt.bprintf(buf[:], "Paid you %d; %d a month now", g.business_paid[i], game.business_month(g, i)), DIM, 1, false)
+				draw_text(tx, 42, fmt.bprintf(buf[:], "Net %d; %d a month, upkeep %d", g.business_paid[i], game.business_month(g, i), game.business_upkeep(g, i)), g.business_bad[i] ? RED : DIM, 1, false)
 			} else {
 				draw_text(tx, 42, fmt.bprintf(buf[:], "Price %d; %d a month now", game.business_price(g, i), game.business_month(g, i)), DIM, 1, false)
 			}

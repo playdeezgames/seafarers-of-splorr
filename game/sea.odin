@@ -64,6 +64,7 @@ Encounter :: struct {
 	pearls:   int, // merfolk: what they have to sell (the QA pass, November 29, 2026: a windfall, not a trade route)
 	coral:    int,
 	wants:    int, // merfolk: how many of your goods they will still buy
+	odds:     int, // percent of practice fights won from here, for the encounter card (not saved; worked out again)
 }
 
 is_sea_good :: proc(good: Good) -> bool {return good >= .Whale_Oil}
@@ -102,6 +103,7 @@ begin_encounter :: proc(g: ^Game, kind: Foe_Kind) {
 		g.foe.coral = MER_CORAL_MIN + rng_below(&g.rng, MER_CORAL_SPREAD)
 		g.foe.wants = MER_WANTS
 	}
+	g.foe.odds = fight_odds(g)
 	g.sub = .Encounter
 	g.cursor = 0
 }
@@ -165,8 +167,39 @@ foe_attack :: proc(g: ^Game) -> (hull, wounds: int) {
 	return
 }
 
+// The odds of winning a fight from here (the second QA pass, November 29, 2026: a lone captain lost every fight
+// with pirates and the game never said so): ODDS_TRIALS quick fights to the end on a copy of the game, each with its
+// own dice, so the real game and its generator are untouched. Returns the percent won.
+ODDS_TRIALS :: 40
+ODDS_ROUNDS :: 60
+
+@(private = "file")
+simulating: bool // inside fight_odds: rounds there do not work out odds of their own
+
+fight_odds :: proc(g: ^Game) -> int {
+	@(static) sim: Game
+	if g.foe.kind == .None || simulating {return 0}
+	simulating = true
+	defer simulating = false
+	won := 0
+	for k in 0 ..< ODDS_TRIALS {
+		sim = g^
+		sim.rng = rng_make(g.rng.state ~ u64(k + 1) * 0x9E37_79B9_7F4A_7C15)
+		sim.foe.state = .Close
+		money := sim.money
+		for _ in 0 ..< ODDS_ROUNDS {if fight_round(&sim) {break}}
+		if sim.screen != .Over && sim.foe.kind == .None && sim.money >= money {won += 1}
+	}
+	return won * 100 / ODDS_TRIALS
+}
+
+ODDS_WORDS := [3]string{"poor", "fair", "good"}
+
+odds_word :: proc(odds: int) -> string {return ODDS_WORDS[odds >= 70 ? 2 : (odds >= 35 ? 1 : 0)]}
+
 // Fight a round. Returns true when the encounter is over.
 fight_round :: proc(g: ^Game) -> bool {
+	defer if g.foe.kind != .None && !simulating {g.foe.odds = fight_odds(g)}
 	dealt := crew_attack(g)
 	if g.foe.hp == 0 {
 		win_fight(g)

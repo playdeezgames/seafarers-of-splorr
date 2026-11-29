@@ -221,7 +221,9 @@ Game :: struct {
 	has_business:  [ISLAND_MAX]bool, // a business for sale there, from the seed (Phase 10)
 	business_good: [ISLAND_MAX]Good, // and what it makes
 	owned:      [ISLAND_MAX]bool, // businesses you own
-	business_paid: [ISLAND_MAX]int, // and what each has paid you since you bought it
+	business_paid: [ISLAND_MAX]int, // and what each has paid you since you bought it, less its upkeep
+	business_since: [ISLAND_MAX]int, // the turn each was bought (its upkeep rises with the years)
+	business_bad: [ISLAND_MAX]bool, // this month is a bad one: nothing made
 	has_temple: [ISLAND_MAX]bool, // a temple there, from the seed (Phase 10)
 	temple:     [ISLAND_MAX]Demigod, // and to whom
 	favour:     [Demigod]int,
@@ -344,7 +346,7 @@ start_world :: proc(g: ^Game, seed: u64) {
 	start_weather(g)
 	g.notoriety = 0
 	g.regard, g.trade_credit = {}, {}
-	g.owned, g.business_paid = {}, {}
+	g.owned, g.business_paid, g.business_since, g.business_bad = {}, {}, {}, {}
 	g.favour, g.favoured, g.plight = {}, {}, {}
 	start_age(g)
 	g.wreck_state, g.bell, g.guardian, g.wreck_course = {}, .None, 0, -1
@@ -1088,16 +1090,19 @@ do_cmd :: proc(g: ^Game, cmd: Cmd, arg: int) {
 		if Act(arg) == .Patch && !patch_useful(g) {return}
 		sound(g, .Clash)
 		act(g, Act(arg))
+		refresh_odds(g)
 		g.cursor = 0
 		g.want_save = true
 	case .Flee:
 		if g.sub != .Encounter || g.battle.on {return}
 		flee(g)
+		refresh_odds(g)
 		g.want_save = true
 	case .Parley:
 		if g.sub != .Encounter || (g.foe.kind != .Pirates && g.foe.kind != .Merfolk) || g.foe.parleyed || g.foe.hostile {return}
 		if g.foe.kind == .Pirates {g.foe.parleyed = true}
 		parley(g)
+		refresh_odds(g)
 		g.cursor = 0
 		g.want_save = true
 	case .Bribe:
@@ -1274,7 +1279,8 @@ do_cmd :: proc(g: ^Game, cmd: Cmd, arg: int) {
 			g.n_offers, g.n_candidates, g.n_fare_offers = 0, 0, 0
 			g.map_offer = {wreck = -1}
 			g.vendor_stock = 0
-			logf(g, "Nothing new since your last call.")
+			logf(g, "Nothing new since your last call:")
+			logf(g, "new business in %d turns.", port_wait(g, target))
 		} else {
 			g.last_call[target] = g.turn
 			make_offers(g)
@@ -1583,6 +1589,17 @@ do_cmd :: proc(g: ^Game, cmd: Cmd, arg: int) {
 		g.want_save = true
 		if tick(g, false) {report_spoiled(g)} // casting off takes a turn (the QA pass, November 29, 2026)
 	}
+}
+
+// Turns until island i's port has new business (the second QA pass).
+port_wait :: proc(g: ^Game, i: int) -> int {
+	if g.last_call[i] == NEVER_SEEN {return 0}
+	return max(PORT_REFRESH - (g.turn - g.last_call[i]), 0)
+}
+
+// The encounter card's odds, after anything that changed the fight.
+refresh_odds :: proc(g: ^Game) {
+	if g.foe.kind != .None && g.screen == .Sea {g.foe.odds = fight_odds(g)}
 }
 
 // Tells of cargo the rats spoiled since the last report.

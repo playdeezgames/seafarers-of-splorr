@@ -80,3 +80,28 @@ treasure about broke even. The user chose:
   key; the "Send feedback" link under the game now shows, and one test report from localhost arrived and was
   resolved.
 - **Fix:** the cargo panel's "Worth ... at base" no longer runs into the rations line (found while taking shots).
+
+## The second QA pass (November 29, 2026)
+
+With the first pass's changes in, the user asked for another pass on the same criteria. The harness found the first
+round's exploits still closed, treasure now paying (about 2,230 in, 3,040 out, plus three relics), and training
+competitive for a captain sailing alone (434 to take a skill from 10 to 50, against about 1,000 in wages for a sailor
+of 55). New: businesses returned 1.5 times their price on a short voyage but 10 times on a marathon; a lone captain
+breaks even fishing in poor water; ageing only matters on long voyages; a lone captain lost all 300 fights with
+pirates with nothing saying so. The user chose:
+
+- **Businesses: upkeep.** At the start of each month a business costs 10, plus 10 for every year owned, as it wears;
+  one month in eight is a bad one (nothing made, upkeep still due); unpaid upkeep loses the business. Price lowered
+  to 16 months' output. Measured over six worlds: about 1.4 times its price on a short voyage and 1.9 times at best on
+  the others, if sold once the upkeep overtakes the takings (a yearly line in the log says when). The business panel
+  shows its net takings, a month's takings now and the upkeep.
+- **Fight odds:** the encounter card says "Your odds in a fight: poor, fair or good (n%)", from forty quick practice
+  fights on a copy of the game (the real dice untouched), worked out again after each round, flight, parley or act.
+- **The cargo panel** shows what the cargo would sell for, as the score counts it.
+- **Quiet ports** say how long until new business: "new business in 18 turns."
+- Ageing and fishing left as they are (the user's choice).
+- **Bug fixed:** selling a business back left its takings behind, and the save's range check then refused the whole
+  save. Selling (or losing) a business now clears them, and a version 15 save with the leftovers loads with them
+  cleared.
+- **Save version 16** adds each business's purchase turn and bad-month flag, and stores takings signed.
+- 130 tests (five new).

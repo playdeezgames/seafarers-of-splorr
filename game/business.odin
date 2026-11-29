@@ -7,10 +7,19 @@ package game
 // market pays less, and makes that good cheaper to buy there. Owning one raises the island's regard; it counts toward
 // your score at its resale value, half its price, and you may sell it back for that. Which islands, and what they
 // make, come from the world seed.
+//
+// Upkeep (the second QA pass, November 29, 2026: on long voyages a business returned up to ten times its price). At
+// the start of each month a business costs BUSINESS_UPKEEP plus BUSINESS_UPKEEP_RISE for every year you have owned it,
+// as the building and tools wear; around the eighth year the upkeep overtakes the takings, so when to sell is a
+// decision. One month in BUSINESS_BAD_ODDS is a bad one (fire, blight, a poor catch): nothing is made, and the upkeep
+// is still due. Upkeep you cannot pay loses you the business: the island takes it back, with nothing in return.
 
 BUSINESS_CHANCE :: 50
 BUSINESS_MONTH_VALUE :: 100 // a month's output at base value, roughly
-BUSINESS_PRICE_MONTHS :: 25 // was 15: a business bought late no longer pays for itself
+BUSINESS_PRICE_MONTHS :: 16 // 15 at first, 25 after the first QA pass, 16 with upkeep (the second): about 2x at best
+BUSINESS_UPKEEP :: 10 // a month, the first year
+BUSINESS_UPKEEP_RISE :: 10 // more a month for each year owned
+BUSINESS_BAD_ODDS :: 8 // one month in eight brings nothing
 
 BUSINESS_NAMES := [Good]string {
 	.Flour      = "a mill",
@@ -63,6 +72,28 @@ run_businesses :: proc(g: ^Game) {
 	for i in 0 ..< g.n_islands {
 		if !g.owned[i] {continue}
 		good := g.business_good[i]
+		// A new month: the upkeep, and whether it is a bad one.
+		if g.turn % MONTH_TURNS == 0 {
+			up := business_upkeep(g, i)
+			if up > g.money {
+				g.owned[i] = false
+				g.business_bad[i] = false
+				g.business_paid[i] = 0
+				logf(g, "Upkeep unpaid at %s:", island_name(g, i))
+				logf(g, "%s is taken back.", BUSINESS_NAMES[good])
+				continue
+			}
+			g.money -= up
+			g.business_paid[i] -= up
+			// Each anniversary, a word if the upkeep now outruns what it makes.
+			owned := g.turn - g.business_since[i]
+			if owned > 0 && owned % YEAR_TURNS == 0 && up > business_month(g, i) {
+				logf(g, "%s at %s", BUSINESS_NAMES[good], island_name(g, i))
+				logf(g, "now costs more than it makes.")
+			}
+			g.business_bad[i] = rng_below(&g.rng, BUSINESS_BAD_ODDS) == 0
+		}
+		if g.business_bad[i] {continue}
 		// Spread a month's output evenly: a unit whenever turn × output ÷ month ticks over.
 		out := business_output(good)
 		made := g.turn * out / MONTH_TURNS - (g.turn - 1) * out / MONTH_TURNS
@@ -74,6 +105,11 @@ run_businesses :: proc(g: ^Game) {
 		}
 	}
 }
+
+// Whole years owned, and this month's upkeep for it.
+business_years :: proc(g: ^Game, i: int) -> int {return max(g.turn - g.business_since[i], 0) / YEAR_TURNS}
+
+business_upkeep :: proc(g: ^Game, i: int) -> int {return BUSINESS_UPKEEP + BUSINESS_UPKEEP_RISE * business_years(g, i)}
 
 // What a business would fetch for a month's output at its island's prices now.
 business_month :: proc(g: ^Game, i: int) -> int {
@@ -93,6 +129,8 @@ buy_business :: proc(g: ^Game) -> bool {
 	g.money -= business_price(g, i)
 	g.owned[i] = true
 	g.business_paid[i] = 0
+	g.business_since[i] = g.turn
+	g.business_bad[i] = false
 	regard(g, i, REGARD_BUSINESS)
 	return true
 }
@@ -102,6 +140,8 @@ sell_business :: proc(g: ^Game) -> int {
 	if i == NO_ISLAND || !g.owned[i] {return 0}
 	v := business_price(g, i) / 2
 	g.owned[i] = false
+	g.business_paid[i] = 0 // a save refuses takings for a business you do not own
+	g.business_bad[i] = false
 	g.money = min(g.money + v, MONEY_MAX)
 	return v
 }

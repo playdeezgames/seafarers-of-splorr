@@ -6,6 +6,13 @@ import "core:math"
 // world is rebuilt from the seed, so a new generator makes an old save describe a different sea). An older version is
 // refused with Load_Error.Version and the page says so.
 //
+// Version 16 (the second QA pass, November 29, 2026) is version 15 followed by:
+//  u16 x 40    the turn each business was bought (its upkeep rises with the years)
+//  u64         businesses in a bad month, bit i for island i
+// and version 15's business takings are signed (i32) from version 16, since upkeep can outrun them. Older versions
+// load with each business bought at turn 0. A version 15 save with takings for a business no longer owned (selling one
+// did not clear them) loads with those takings cleared.
+//
 // Version 15 (the QA pass, November 29, 2026) is version 14 followed by:
 //  u8          the voyage's length, by Voyage_Length
 //  u16 x 40    the turn each island's port business last refreshed, 0xFFFF for never
@@ -116,7 +123,7 @@ import "core:math"
 // 34  u8     speed (percent)
 // 35  u8     docked island, 255 at sea
 // 36  u64    charted islands, bit i for island i
-SAVE_VERSION :: 15
+SAVE_VERSION :: 16
 SAVE_V4_SIZE :: 82 + ISLAND_MAX * len(Commodity) * 4
 SAVE_V5_SIZE :: SAVE_V4_SIZE + 2 * (1 + 12 * 3) + 1 + 2
 SAVE_V6_SIZE :: SAVE_V5_SIZE + ISLAND_MAX * (2 + 2 * LAND_GOODS)
@@ -133,7 +140,8 @@ SAVE_V11_SIZE :: SAVE_V10_SIZE + 8 + 2 + 1 + 1 + STORMS_MAX * STORM_BYTES + 2
 SAVE_V12_SIZE :: SAVE_V11_SIZE + 2
 SAVE_V13_SIZE :: SAVE_V12_SIZE + ISLAND_MAX + 8 + 2 * ISLAND_MAX + 2 * len(Demigod) + 1 + 2 * len(Plight) + 4
 SAVE_V14_SIZE :: SAVE_V13_SIZE + WRECKS + 1 + 1 + 5 + 1
-SAVE_SIZE :: SAVE_V14_SIZE + 1 + 2 * ISLAND_MAX + LAND_GOODS + 3 + 4 * ISLAND_MAX
+SAVE_V15_SIZE :: SAVE_V14_SIZE + 1 + 2 * ISLAND_MAX + LAND_GOODS + 3 + 4 * ISLAND_MAX
+SAVE_SIZE :: SAVE_V15_SIZE + 2 * ISLAND_MAX + 8
 NOT_SEEN :: 0xFFFF
 PRICE_MAX :: 60_000
 SAVE_V3_SIZE :: 58
@@ -283,7 +291,14 @@ save_encode :: proc(g: ^Game, buf: ^[SAVE_SIZE]u8) {
 	at15 += LAND_GOODS
 	buf[at15], buf[at15 + 1], buf[at15 + 2] = u8(g.foe.pearls), u8(g.foe.coral), u8(g.foe.wants)
 	at15 += 3
-	for i in 0 ..< ISLAND_MAX {put_u32(buf[at15 + 4 * i:], u32(max(g.business_paid[i], 0)))}
+	for i in 0 ..< ISLAND_MAX {put_u32(buf[at15 + 4 * i:], transmute(u32)i32(g.business_paid[i]))}
+	at16 := SAVE_V15_SIZE
+	bad: u64
+	for i in 0 ..< ISLAND_MAX {
+		put_u16(buf[at16 + 2 * i:], u16(g.business_since[i]))
+		if g.business_bad[i] {bad |= 1 << u64(i)}
+	}
+	put_u64(buf[at16 + 2 * ISLAND_MAX:], bad)
 	at := 82
 	for i in 0 ..< ISLAND_MAX {
 		for c in Commodity {
@@ -300,7 +315,7 @@ save_decode :: proc(g: ^Game, data: []u8) -> Load_Error {
 	if data[0] != 'S' || data[1] != 'O' || data[2] != 'S' {return .Magic}
 	version := data[3]
 	if version < 2 || version > SAVE_VERSION {return .Version} // before the size: versions differ in size
-	sizes := [16]int{0, 0, SAVE_V2_SIZE, SAVE_V3_SIZE, SAVE_V4_SIZE, SAVE_V5_SIZE, SAVE_V6_SIZE, SAVE_V7_SIZE, SAVE_V8_SIZE, SAVE_V9_SIZE, SAVE_V10_SIZE, SAVE_V11_SIZE, SAVE_V12_SIZE, SAVE_V13_SIZE, SAVE_V14_SIZE, SAVE_SIZE}
+	sizes := [17]int{0, 0, SAVE_V2_SIZE, SAVE_V3_SIZE, SAVE_V4_SIZE, SAVE_V5_SIZE, SAVE_V6_SIZE, SAVE_V7_SIZE, SAVE_V8_SIZE, SAVE_V9_SIZE, SAVE_V10_SIZE, SAVE_V11_SIZE, SAVE_V12_SIZE, SAVE_V13_SIZE, SAVE_V14_SIZE, SAVE_V15_SIZE, SAVE_SIZE}
 	if len(data) != sizes[version] {return .Size}
 	turn := get_u32(data[20:])
 	turn_saved := turn
@@ -598,11 +613,23 @@ save_decode :: proc(g: ^Game, data: []u8) -> Load_Error {
 		if t.foe.pearls > MER_PEARLS_MIN + MER_PEARLS_SPREAD || t.foe.coral > MER_CORAL_MIN + MER_CORAL_SPREAD || t.foe.wants > MER_WANTS {return .Range}
 		at += 3
 		for i in 0 ..< ISLAND_MAX {
-			t.business_paid[i] = int(get_u32(data[at + 4 * i:]))
-			if t.business_paid[i] > 0 && !t.owned[i] {return .Range}
+			raw := get_u32(data[at + 4 * i:])
+			t.business_paid[i] = version >= 16 ? int(transmute(i32)raw) : int(raw)
+			if !t.owned[i] {t.business_paid[i] = 0} // a version 15 sale left them behind
 		}
 	}
 	if version < 15 && t.foe.kind == .Merfolk {t.foe.pearls, t.foe.coral, t.foe.wants = MER_PEARLS_MIN, MER_CORAL_MIN, MER_WANTS}
+	if version >= 16 {
+		at := SAVE_V15_SIZE
+		bad := get_u64(data[at + 2 * ISLAND_MAX:])
+		for i in 0 ..< ISLAND_MAX {
+			since := int(get_u16(data[at + 2 * i:]))
+			b := bad & (1 << u64(i)) != 0
+			if !t.owned[i] && (since != 0 || b) {return .Range}
+			if since > int(turn) {return .Range}
+			t.business_since[i], t.business_bad[i] = since, b
+		}
+	}
 	if int(turn) >= turn_limit(t) {return .Range}
 	if version >= 15 && hold_used(t) > hold_tons(t) {return .Range} // after the ship, cargo and rations are read (rations took no space before)
 	t.rng.state = get_u64(data[12:])
@@ -619,6 +646,7 @@ save_decode :: proc(g: ^Game, data: []u8) -> Load_Error {
 	t.has_voyage = true
 	t.screen = .Title
 	g^ = t^
+	if g.foe.kind != .None {g.foe.odds = fight_odds(g)} // not saved: worked out again
 	return .None
 }
 
