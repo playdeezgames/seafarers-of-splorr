@@ -441,7 +441,7 @@ draw_cargo :: proc(g: ^game.Game, y0: f32) {
 	}
 	y = min(y, game.LOGICAL_H - 2 * f32(game.LINE)) + f32(game.LINE)
 	draw_text(8, y, fmt.bprintf(buf[:], "Rations %d (%d t)", g.rations, game.ration_tons(g.rations)), DIM, 1, false)
-	if total > 0 {draw_text(104, y, fmt.bprintf(buf[:], "Worth %d at base", total), DIM, 1, false)}
+	if total > 0 {draw_text(160, y, fmt.bprintf(buf[:], "Worth %d at base", total), DIM, 1, false)}
 	// Treasure maps (Phase 11): pieces held of each wreck's.
 	n := 0
 	for w in 0 ..< game.WRECKS {n += card(g.wreck_state[w].pieces)}

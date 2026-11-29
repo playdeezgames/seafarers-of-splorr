@@ -21,14 +21,14 @@
   Keys: arrows or W/S, Enter, Esc, 1 to 9, M to mute.<br>
   <span class="ll-only" hidden><a href="#" id="feedback-link">Send feedback</a> · </span><a href="https://thegrumpygamedev.itch.io/">itch.io</a> · <a href="https://playdeezgames.github.io/oeuvre-of-splorr/">more games</a>
 </footer>
-<script type="text/javascript" src="odin.js?v=c341ae3-1795950149"></script>
-<script src="lootlocker.js?v=c341ae3-1795950149"></script>
+<script type="text/javascript" src="odin.js?v=b361ac5-1795951877"></script>
+<script src="lootlocker.js?v=b361ac5-1795951877"></script>
 <script>
-  // Feedback through the shared SPLORR!! LootLocker kit (splorr/Tech/LootLocker.md in the vault). This game has no
-  // LootLocker game yet: until domain and key are filled in and the console has Game feedback categories, the
-  // link stays hidden.
+  // Feedback through the shared SPLORR!! LootLocker kit (splorr/Tech/LootLocker.md in the vault): LootLocker game
+  // 109153 "Seafarers of SPLORR!!" (November 29, 2026), Game feedback categories Suggestion, Bug, Other. The link shows
+  // once the categories load.
   (function () {
-    const LL_DOMAIN = "", LL_KEY = "";
+    const LL_DOMAIN = "https://lq4632ft.api.lootlocker.com", LL_KEY = "dev_e2e148f6f18f4189b0f181d3201df44c";
     if (!LL_DOMAIN || !LL_KEY) return;
     const ll = LootLocker({ domain: LL_DOMAIN, key: LL_KEY, version: "1.0.0", idKey: "seafarers-of-splorr.id" });
     ll.feedbackCategories("game").then(cats => {
@@ -60,12 +60,12 @@
   fit();
 
   const tiles = new Image();
-  tiles.src = "natural.png?v=c341ae3-1795950149"; // Bountiful Bits Natural, coloured, no background: 10 by 10 tiles, no gaps
+  tiles.src = "natural.png?v=b361ac5-1795951877"; // Bountiful Bits Natural, coloured, no background: 10 by 10 tiles, no gaps
 
   // Bitmap font: m6x11, ASCII 32..126 in a 16x6 grid of 10x14 cells, 11 rows above the baseline.
   const FONT_W = 10, FONT_H = 14, FONT_BASE = 11;
   const font = new Image();
-  font.src = "font.png?v=c341ae3-1795950149";
+  font.src = "font.png?v=b361ac5-1795951877";
   const fontAdvance = [];
   const fontTinted = new Map();
   font.onload = () => {
@@ -258,8 +258,8 @@
   };
   requestAnimationFrame(pollPad);
 
-  // c341ae3-1795950149 is stamped by tools/build.sh so a new build is never mixed with cached old files.
-  odin.runWasm("game.wasm?v=c341ae3-1795950149", null, {
+  // b361ac5-1795951877 is stamped by tools/build.sh so a new build is never mixed with cached old files.
+  odin.runWasm("game.wasm?v=b361ac5-1795951877", null, {
     canvas: {
       fill_rect: (x, y, w, h, rgb, alpha) => {
         ctx.globalAlpha = alpha; ctx.fillStyle = css(rgb); ctx.fillRect(x, y, w, h); ctx.globalAlpha = 1;

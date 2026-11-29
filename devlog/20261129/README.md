@@ -64,3 +64,19 @@ treasure about broke even. The user chose:
 - **Save version 15** adds the voyage length, each island's last call, where each good was last bought, the merfolk's
   stock, each business's takings and relics aboard. Older saves load as normal voyages.
 - 125 tests (six new for the QA pass, and the fishing test rewritten).
+
+## Phase 12: release materials (November 29, 2026)
+
+- The user chose the **plain-slug page** (https://thegrumpygamedev.itch.io/seafarers-of-splorr, the 2021 game's,
+  restricted) to carry the port; Classic's page is retired later on the user's yes naming it.
+- **Cover:** `tools/make_cover.py` draws `assets/cover.png` (630 by 500) from the game's own Bountiful Bits coast tiles
+  and the m6x11 font: two islands, the ship under sail, a wreck's red cross, and the title.
+- **Screenshots:** `assets/screenshots/01-title.png` to `06-chart.png`, taken from the 800 by 480 canvas.
+- **Page copy:** `ITCH_DESCRIPTION.md` rewritten for the finished game (short description, page text with the Latest
+  version line, AI disclosure, credits, page settings); approved by the user. The ship is booked in Coxswain for
+  December 8, 2026 (#45).
+- **Feedback:** LootLocker game 109153 "Seafarers of SPLORR!!" made in the user's Chrome at their word (Guest Login;
+  CORS for Pages, itch and `http://localhost:8317`; game categories Suggestion, Bug, Other). The user pasted the
+  key; the "Send feedback" link under the game now shows, and one test report from localhost arrived and was
+  resolved.
+- **Fix:** the cargo panel's "Worth ... at base" no longer runs into the rations line (found while taking shots).

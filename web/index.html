@@ -24,11 +24,11 @@
 <script type="text/javascript" src="odin.js?v=__BUILD__"></script>
 <script src="lootlocker.js?v=__BUILD__"></script>
 <script>
-  // Feedback through the shared SPLORR!! LootLocker kit (splorr/Tech/LootLocker.md in the vault). This game has no
-  // LootLocker game yet: until domain and key are filled in and the console has Game feedback categories, the
-  // link stays hidden.
+  // Feedback through the shared SPLORR!! LootLocker kit (splorr/Tech/LootLocker.md in the vault): LootLocker game
+  // 109153 "Seafarers of SPLORR!!" (November 29, 2026), Game feedback categories Suggestion, Bug, Other. The link shows
+  // once the categories load.
   (function () {
-    const LL_DOMAIN = "", LL_KEY = "";
+    const LL_DOMAIN = "https://lq4632ft.api.lootlocker.com", LL_KEY = "dev_e2e148f6f18f4189b0f181d3201df44c";
     if (!LL_DOMAIN || !LL_KEY) return;
     const ll = LootLocker({ domain: LL_DOMAIN, key: LL_KEY, version: "1.0.0", idKey: "seafarers-of-splorr.id" });
     ll.feedbackCategories("game").then(cats => {
