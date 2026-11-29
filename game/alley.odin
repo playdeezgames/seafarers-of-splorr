@@ -7,7 +7,9 @@ package game
 //
 // Classic let you fold for nothing, which made the alley a money farm (betting only on wide spreads wins about 7.5% of
 // the stake per hand dealt). The user chose an ante instead: dealing costs the island's minimum stake, lost if you
-// fold, and bets run from one to ten times the minimum. Leaving the alley mid-hand folds it.
+// fold, and bets run from one to ten times the minimum. Leaving the alley mid-hand folds it. Since the QA pass
+// (November 29, 2026) each hand dealt also takes a turn: a top Gaming skill could make the table pay a little, and
+// hands cost no time.
 
 DECK_SIZE :: 78
 MINORS :: 56

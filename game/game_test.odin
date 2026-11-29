@@ -275,10 +275,10 @@ menus_and_head_for_list :: proc(t: ^testing.T) {
 	testing.expect_value(t, g.cursor, 1)
 	click(g, PANEL_X + 5, MENU_Y) // first line
 	testing.expect_value(t, g.screen, Screen.Start) // choose a captain first
-	choose(g, 2) // Sailor
+	choose(g, 3) // Sailor (after the length and Quick start)
 	testing.expect_value(t, g.screen, Screen.Docked)
 	testing.expect_value(t, g.crew[0].profession, Profession.Sailor)
-	testing.expect_value(t, g.n_crew, 1 + START_CREW)
+	testing.expect_value(t, g.n_crew, 1 + START_CREW) // the captain alone
 	do_cmd(g, .Undock, 0)
 	m := menu(g)
 	testing.expect(t, m.n <= MENU_MAX)
@@ -460,6 +460,7 @@ starving_ends_the_voyage_as_a_loss :: proc(t: ^testing.T) {
 	defer free(g)
 	open_sea(g)
 	g.best, g.has_best = 500, true
+	g.bests[.Normal], g.has_bests[.Normal] = 500, true
 	g.rations, g.satiety, g.health = 0, 0, 3
 	do_cmd(g, .Set_Speed, 0)
 	turn := g.turn
@@ -473,7 +474,7 @@ starving_ends_the_voyage_as_a_loss :: proc(t: ^testing.T) {
 	testing.expect_value(t, menu(g).items[0].cmd, Cmd.New_Voyage)
 	choose(g, 0)
 	testing.expect_value(t, g.screen, Screen.Start)
-	choose(g, 0) // quick start
+	choose(g, 1) // quick start (after the voyage length)
 	testing.expect_value(t, g.screen, Screen.Docked) // a fresh voyage, fed and healthy
 	testing.expect_value(t, g.health, STAT_MAX)
 	testing.expect_value(t, g.best, 500)
@@ -490,21 +491,24 @@ the_turn_limit_retires_with_a_score :: proc(t: ^testing.T) {
 	do_cmd(g, .Sail, 10)
 	testing.expect_value(t, g.turn, TURN_LIMIT)
 	testing.expect_value(t, g.outcome, Outcome.Retired)
-	testing.expect_value(t, score(g), 1234)
+	testing.expect_value(t, score(g), 1234 + ship_worth(g)) // the ship counts at trade-in (the QA pass)
 	testing.expect(t, g.new_best && g.has_best && g.want_best)
-	testing.expect_value(t, g.best, 1234)
+	testing.expect_value(t, g.best, score(g))
+	testing.expect_value(t, g.bests[.Normal], score(g))
+	best := g.best
 	// A lower score later is not a new best; a zero first score is.
 	h := new(Game)
 	defer free(h)
 	open_sea(h)
-	h.best, h.has_best = 1234, true
+	h.best, h.has_best = best, true
+	h.bests[.Normal], h.has_bests[.Normal] = best, true
 	h.money = 10
 	h.turn = TURN_LIMIT - 1
 	do_cmd(h, .Sail, 1)
 	testing.expect(t, !h.new_best)
-	testing.expect_value(t, h.best, 1234)
+	testing.expect_value(t, h.best, best)
 	title(h, 9) // the best survives a return to the title
-	testing.expect_value(t, h.best, 1234)
+	testing.expect_value(t, h.best, best)
 }
 
 @(test)
@@ -778,9 +782,10 @@ buying_and_selling :: proc(t: ^testing.T) {
 	testing.expect_value(t, g.cargo[.Flour], 10)
 	testing.expect(t, g.money < START_MONEY - 60) // the price rose as we bought
 	testing.expect(t, g.markets[0].supply[.Grain] == 1000 - 10 * 3 * IMPACT)
-	testing.expect_value(t, hold_used(g), 10)
+	testing.expect_value(t, hold_used(g), 10 + ration_tons(g.rations)) // rations take hold space (the QA pass)
 	worth := score(g)
-	testing.expect_value(t, worth, g.money + 60)
+	testing.expect_value(t, worth, g.money + cargo_worth(g) + ship_worth(g)) // cargo at what it would sell for
+	testing.expect(t, cargo_worth(g) < 10 * your_cost(g, 0, .Flour)) // never more than it cost to buy
 	money := g.money
 	do_cmd(g, .Sell, ALL)
 	testing.expect_value(t, g.cargo[.Flour], 0)
@@ -802,6 +807,7 @@ the_hold_and_the_purse_limit_buying :: proc(t: ^testing.T) {
 	defer free(g)
 	trading_post(g)
 	g.money = 1_000_000
+	g.rations = 0 // rations take hold space (the QA pass); this test fills the hold with timber
 	do_cmd(g, .Pick_Good, int(Good.Timber))
 	do_cmd(g, .Buy, ALL)
 	testing.expect_value(t, g.cargo[.Timber], HOLD_TONS / 2) // two tons each
@@ -830,7 +836,12 @@ rations_from_the_market :: proc(t: ^testing.T) {
 	do_cmd(g, .Buy, 10)
 	testing.expect_value(t, g.rations, START_RATIONS + 100)
 	testing.expect(t, g.money < START_MONEY - 39)
-	testing.expect_value(t, hold_used(g), 0)
+	testing.expect_value(t, hold_used(g), ration_tons(START_RATIONS + 100)) // a ton a hundred (the QA pass)
+	// Only as many as the hold has room for.
+	g.cargo[.Timber] = (hold_tons(g) - ration_tons(g.rations)) / 2
+	g.money = 1_000_000
+	do_cmd(g, .Buy, 50)
+	testing.expect(t, hold_used(g) <= hold_tons(g))
 	do_cmd(g, .Sell, 1) // rations cannot be sold back
 	testing.expect_value(t, g.rations, START_RATIONS + 100)
 }
@@ -886,7 +897,7 @@ trade_state_round_trips :: proc(t: ^testing.T) {
 	v3[3] = 3
 	testing.expect_value(t, save_decode(h, v3[:SAVE_V3_SIZE]), Load_Error.None)
 	testing.expect_value(t, h.money, START_MONEY)
-	testing.expect_value(t, hold_used(h), 0)
+	testing.expect_value(t, hold_used(h), ration_tons(h.rations)) // only the rations (the QA pass)
 }
 
 // A fresh voyage whose home port has every district.
@@ -1023,7 +1034,12 @@ the_street_vendor :: proc(t: ^testing.T) {
 	testing.expect_value(t, g.sub, Sub.None)
 	do_cmd(g, .Undock, 0)
 	do_cmd(g, .Dock, NO_ISLAND)
-	testing.expect_value(t, g.vendor_stock, VENDOR_STOCK) // restocked for the next visit
+	testing.expect_value(t, g.vendor_stock, 0) // back at once: nothing new (the QA pass)
+	do_cmd(g, .Undock, 0)
+	do_cmd(g, .Set_Speed, 0)
+	do_cmd(g, .Sail, PORT_REFRESH)
+	do_cmd(g, .Dock, NO_ISLAND)
+	testing.expect_value(t, g.vendor_stock, VENDOR_STOCK) // restocked after time away
 	g.money = 3 * vendor_price(g, 0) // three lots' worth: only the single lot shows
 	do_cmd(g, .Open, int(Sub.Vendor))
 	testing.expect_value(t, g.sub, Sub.Vendor)
@@ -1346,17 +1362,18 @@ charted_nearest :: proc(g: ^Game) -> int {
 // Starts a voyage the way Phases 1 to 5 did: a captain of base skills and no crew, so older tests keep their numbers.
 voyage :: proc(g: ^Game) {
 	do_cmd(g, .New_Voyage, 0)
-	begin_voyage(g, .Custom, BASE_SKILL, false)
+	begin_voyage(g, .Custom, BASE_SKILL, 0)
 	g.weather_off = true // no wind, storms or rats unless a test turns them on (Phase 9)
 }
 
 // Phase 6: crew and professions.
 
 // Docked at a home port with a tavern, a captain of base skills and three crew.
+TEST_CREW :: 3
 crewed :: proc(g: ^Game) {
 	title(g, 61)
 	do_cmd(g, .New_Voyage, 0)
-	begin_voyage(g, .Custom, BASE_SKILL)
+	begin_voyage(g, .Custom, BASE_SKILL, TEST_CREW)
 	g.districts[0] += {.Tavern}
 	make_candidates(g)
 }
@@ -1371,7 +1388,7 @@ choosing_a_captain :: proc(t: ^testing.T) {
 	do_cmd(g, .To_Title, 0)
 	do_cmd(g, .New_Voyage, 0)
 	testing.expect_value(t, g.screen, Screen.Start)
-	testing.expect_value(t, menu(g).n, 7) // Quick start, four professions, Custom, Back
+	testing.expect_value(t, menu(g).n, 8) // Length, Quick start, four professions, Custom, Back
 	input(g, .Back) // backing out keeps the voyage
 	testing.expect_value(t, g.screen, Screen.Title)
 	testing.expect(t, g.has_voyage)
@@ -1456,7 +1473,7 @@ everyone_eats_and_crew_can_starve :: proc(t: ^testing.T) {
 	testing.expect_value(t, g.satiety, 0)
 	g.crew[1].hp = 2
 	do_cmd(g, .Sail, 2)
-	testing.expect_value(t, g.n_crew, START_CREW) // one died
+	testing.expect_value(t, g.n_crew, TEST_CREW) // one died
 	testing.expect_value(t, g.screen, Screen.Sea) // the captain lives on
 	testing.expect_value(t, g.logbook[g.n_logbook - 1].kind, Log_Kind.Died)
 }
@@ -1468,19 +1485,19 @@ wages_are_paid_on_docking :: proc(t: ^testing.T) {
 	crewed(g)
 	w := wages(g)
 	testing.expect(t, w > 0)
-	do_cmd(g, .Undock, 0)
+	do_cmd(g, .Undock, 0) // casting off takes a turn, and so does docking (the QA pass)
 	do_cmd(g, .Set_Speed, 0)
-	do_cmd(g, .Sail, 10)
-	testing.expect_value(t, g.wage_turns, 10)
+	do_cmd(g, .Sail, 8)
+	testing.expect_value(t, g.wage_turns, 9)
 	money := g.money
 	do_cmd(g, .Dock, 0)
 	testing.expect_value(t, g.money, money - w)
 	testing.expect_value(t, g.wage_turns, 0)
-	testing.expect_value(t, g.n_crew, 1 + START_CREW)
+	testing.expect_value(t, g.n_crew, 1 + TEST_CREW)
 
 	// Whoever cannot be paid leaves.
 	do_cmd(g, .Undock, 0)
-	do_cmd(g, .Sail, 10)
+	do_cmd(g, .Sail, 8)
 	g.money = g.crew[1].wage
 	do_cmd(g, .Dock, 0)
 	testing.expect_value(t, g.n_crew, 2)
@@ -1503,7 +1520,7 @@ hiring_and_dismissing :: proc(t: ^testing.T) {
 	c := g.candidates[0]
 	do_cmd(g, .Pick_Candidate, 0)
 	do_cmd(g, .Hire, 0)
-	testing.expect_value(t, g.n_crew, 2 + START_CREW)
+	testing.expect_value(t, g.n_crew, 2 + TEST_CREW)
 	testing.expect(t, g.crew[g.n_crew - 1] == c)
 	testing.expect_value(t, g.n_candidates, CANDIDATES_MAX - 1)
 	testing.expect_value(t, g.sub, Sub.Tavern)
@@ -1562,20 +1579,53 @@ skills_change_the_ship :: proc(t: ^testing.T) {
 }
 
 @(test)
-fishing_feeds_the_crew :: proc(t: ^testing.T) {
+fishing_grounds :: proc(t: ^testing.T) {
 	g := new(Game)
 	defer free(g)
 	open_sea(g)
-	g.crew[0].skills[.Track] = 100
-	g.rations = 0
-	g.satiety = 50
-	turn := g.turn
+	g.crew[0].skills[.Track] = 40
+	g.n_crew = 4
+	for k in 1 ..< 4 {g.crew[k] = {name_seed = u32(k), hp = STAT_MAX}}
+	// At a shoal's heart the water is good: a crew of four catches more than it eats.
+	g.ship.x, g.ship.y = ground_at(g, 0, g.turn)
+	testing.expect_value(t, waters_here(g), Waters.Good)
 	do_cmd(g, .Open, int(Sub.Crew))
 	do_cmd(g, .Open, int(Sub.Orders))
+	turn := g.turn
+	caught := 0
+	for _ in 0 ..< 40 {
+		g.ship.x, g.ship.y = ground_at(g, 0, g.turn) // keep to the heart as it moves
+		g.rations = 0
+		do_cmd(g, .Fish, 0)
+		caught += g.rations
+	}
+	testing.expect_value(t, g.turn, turn + 40 * FISH_TURNS) // a turn an order
+	testing.expect(t, caught > 4 * 40) // more than four eat
+	// Far from every shoal the water is poor: about a ration a turn.
+	far := false
+	for y := f32(2); y < WORLD_SIZE && !far; y += 3 {
+		for x := f32(2); x < WORLD_SIZE; x += 3 {
+			if richness(g, x, y) == 0 {
+				g.ship.x, g.ship.y = x, y
+				far = true
+				break
+			}
+		}
+	}
+	testing.expect(t, far)
+	testing.expect_value(t, waters_here(g), Waters.Poor)
+	testing.expect(t, near(fish_expected(g), 1))
+	// The grounds move slowly: a tile every GROUND_PACE turns or so.
+	x0, y0 := ground_at(g, 1, 0)
+	x1, y1 := ground_at(g, 1, 200)
+	d := math.sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0))
+	testing.expect(t, d > 200 / GROUND_PACE / 2 && d <= 200 / GROUND_PACE + 0.5)
+	// A full hold takes no more.
+	g.ship.x, g.ship.y = ground_at(g, 0, g.turn)
+	g.rations = 0
+	g.cargo[.Timber] = hold_tons(g) / 2
 	do_cmd(g, .Fish, 0)
-	testing.expect_value(t, g.turn, turn + FISH_TURNS)
-	testing.expect(t, g.rations > 0) // every cast lands something
-	testing.expect(t, near(g.ship.x, 60.5)) // hove to
+	testing.expect_value(t, g.rations, 0)
 }
 
 @(test)
@@ -2884,10 +2934,15 @@ reputation_is_earned_by_dealings :: proc(t: ^testing.T) {
 	testing.expect_value(t, g.regard[0], 0)
 	testing.expect_value(t, regard_word(g, 0), "neutral")
 	cost := your_cost(g, 0, .Flour)
-	// Trade raises it: a point per REGARD_TRADE traded.
+	// Sales raise it, a point per REGARD_TRADE sold; buying does not, nor selling back where you bought (the QA pass).
 	g.money = 10_000
-	_, paid := buy(g, .Flour, 40)
-	testing.expect_value(t, g.regard[0], paid / REGARD_TRADE)
+	buy(g, .Flour, 40)
+	testing.expect_value(t, g.regard[0], 0)
+	sell(g, .Flour, 20)
+	testing.expect_value(t, g.regard[0], 0)
+	g.bought_at[.Flour] = 1 // as if brought from elsewhere
+	_, took := sell(g, .Flour, 20)
+	testing.expect_value(t, g.regard[0], took / REGARD_TRADE)
 	// A good name: cheaper to buy, dearer to sell.
 	g.markets[0] = g.usual[0]
 	g.regard[0] = 50
@@ -2942,17 +2997,19 @@ a_business :: proc(t: ^testing.T) {
 	testing.expect_value(t, g.money, 100)
 	testing.expect_value(t, g.regard[0], regard0 + REGARD_BUSINESS)
 	testing.expect_value(t, score(g), worth - price + price / 2) // counts at half its price
-	// It makes a month's output a month, up to three months' worth.
+	// Each month its output is sold into the island's market and the takings are paid to you: the price there falls.
 	g.weather_off = true
-	for _ in 0 ..< MONTH_TURNS {tick(g, false)}
-	testing.expect(t, g.stockpile[0] >= business_output(.Flour) - 1 && g.stockpile[0] <= business_output(.Flour))
-	for _ in 0 ..< 10 * MONTH_TURNS {tick(g, false)}
-	testing.expect_value(t, g.stockpile[0], business_hold(g, 0))
-	// Collected into the hold, as much as fits.
 	g.rations = 10_000
-	n := collect(g)
-	testing.expect_value(t, n, min(business_hold(g, 0), hold_tons(g)))
-	testing.expect_value(t, g.cargo[.Flour], n)
+	g.hull = hull_max(g)
+	price_before := sell_price(g, 0, .Flour)
+	money0 := g.money
+	for _ in 0 ..< MONTH_TURNS {tick(g, false)}
+	testing.expect(t, g.money > money0)
+	testing.expect_value(t, g.business_paid[0], g.money - money0)
+	testing.expect(t, sell_price(g, 0, .Flour) <= price_before)
+	testing.expect_value(t, g.cargo[.Flour], 0)
+	// About a month's output at the island's prices, so it pays back over many months.
+	testing.expect(t, g.business_paid[0] * BUSINESS_PRICE_MONTHS < price * 2)
 	// Sold back for half.
 	money := g.money
 	testing.expect_value(t, sell_business(g), price / 2)
@@ -3025,14 +3082,13 @@ temples_favour_and_plights :: proc(t: ^testing.T) {
 	for _ in 0 ..< 5 {tick(g, false)}
 	testing.expect(t, g.health >= 1)
 	testing.expect_value(t, g.screen, Screen.Docked)
-	// Neglect: favoured, then let fall to nothing, and Ula curses.
+	// Favour fades, but letting it lapse brings no curse (the QA pass).
 	g.favour[.Ula] = 0
+	g.plight = {}
 	favour(g, .Ula, FAVOURED)
-	testing.expect(t, .Ula in g.favoured)
 	g.favour[.Ula] = 1
 	for g.favour[.Ula] > 0 {tick(g, false)}
-	testing.expect(t, has(g, .Double_Hunger))
-	testing.expect(t, .Ula not_in g.favoured)
+	testing.expect(t, !has(g, .Double_Hunger))
 	// From the seed: each demigod has temples.
 	h := new(Game)
 	defer free(h)
@@ -3049,8 +3105,7 @@ the_captain_ages :: proc(t: ^testing.T) {
 	defer free(g)
 	open_sea(g)
 	g.weather_off = true
-	age := age_years(g)
-	testing.expect(t, age >= AGE_START_MIN && age < AGE_START_MIN + AGE_START_SPREAD)
+	testing.expect_value(t, age_years(g), AGE_START) // every captain alike
 	// A year a YEAR_TURNS turns.
 	g.age_days = 30 * YEAR_TURNS
 	for _ in 0 ..< YEAR_TURNS {tick(g, false)}
@@ -3084,7 +3139,7 @@ island_life_round_trips :: proc(t: ^testing.T) {
 	for i in 0 ..< g.n_islands {
 		if g.has_business[i] {
 			g.owned[i] = true
-			g.stockpile[i] = 3
+			g.business_paid[i] = 1234
 			break
 		}
 	}
@@ -3098,7 +3153,7 @@ island_life_round_trips :: proc(t: ^testing.T) {
 	defer free(h)
 	testing.expect_value(t, save_decode(h, buf[:]), Load_Error.None)
 	testing.expect(t, h.regard == g.regard)
-	testing.expect(t, h.owned == g.owned && h.stockpile == g.stockpile)
+	testing.expect(t, h.owned == g.owned && h.business_paid == g.business_paid)
 	testing.expect(t, h.favour == g.favour && h.favoured == g.favoured)
 	testing.expect(t, h.plight == g.plight)
 	testing.expect_value(t, h.age_days, g.age_days)
@@ -3381,6 +3436,224 @@ treasure_round_trips :: proc(t: ^testing.T) {
 	bad[SAVE_V13_SIZE + WRECKS + 1] = 1
 	testing.expect_value(t, save_decode(h, bad[:]), Load_Error.Range)
 	bad = buf
+	bad[SAVE_V13_SIZE] = 32
+	testing.expect_value(t, save_decode(h, bad[:]), Load_Error.Range)
+}
+
+// The QA pass (November 29, 2026).
+
+@(test)
+voyage_lengths :: proc(t: ^testing.T) {
+	g := new(Game)
+	defer free(g)
+	title(g, 7)
+	g.bests[.Short], g.has_bests[.Short] = 777, true
+	do_cmd(g, .New_Voyage, 0)
+	testing.expect_value(t, g.length, Voyage_Length.Normal)
+	testing.expect_value(t, menu(g).items[0].cmd, Cmd.Length)
+	do_cmd(g, .Length, 0)
+	testing.expect_value(t, g.length, Voyage_Length.Long)
+	do_cmd(g, .Length, 0)
+	testing.expect_value(t, g.length, Voyage_Length.Marathon)
+	do_cmd(g, .Length, 0)
+	testing.expect_value(t, g.length, Voyage_Length.Short)
+	testing.expect_value(t, g.best, 777) // the short voyage's best
+	begin_voyage(g, .Custom, BASE_SKILL, 0)
+	g.weather_off = true
+	testing.expect_value(t, turn_limit(g), 1000)
+	// It survives a save, and a short voyage retires at 1,000.
+	buf: [SAVE_SIZE]u8
+	save_encode(g, &buf)
+	h := new(Game)
+	defer free(h)
+	h.bests = g.bests
+	h.has_bests = g.has_bests
+	testing.expect_value(t, save_decode(h, buf[:]), Load_Error.None)
+	testing.expect_value(t, h.length, Voyage_Length.Short)
+	testing.expect_value(t, h.best, 777)
+	g.turn = 998
+	g.rations = 100
+	do_cmd(g, .Undock, 0)
+	do_cmd(g, .Set_Speed, 0)
+	do_cmd(g, .Sail, 5)
+	testing.expect_value(t, g.outcome, Outcome.Retired)
+	testing.expect_value(t, g.turn, 1000)
+	// Each length keeps its own best.
+	testing.expect_value(t, g.bests[.Normal], 0)
+	testing.expect(t, !g.has_bests[.Normal])
+	testing.expect(t, g.has_bests[.Short])
+	title(g, 8) // the length and the bests survive the title
+	testing.expect_value(t, g.length, Voyage_Length.Short)
+	testing.expect_value(t, g.best, g.bests[.Short])
+}
+
+@(test)
+port_time :: proc(t: ^testing.T) {
+	g := new(Game)
+	defer free(g)
+	busy_port(g)
+	testing.expect(t, g.n_offers > 0)
+	turn := g.turn
+	do_cmd(g, .Undock, 0)
+	testing.expect_value(t, g.turn, turn + 1) // casting off takes a turn
+	do_cmd(g, .Dock, NO_ISLAND)
+	testing.expect_value(t, g.turn, turn + 2) // and so does docking
+	// Back at once: nothing new to reroll.
+	testing.expect(t, g.quiet_port)
+	testing.expect_value(t, g.n_offers, 0)
+	testing.expect_value(t, g.map_offer.wreck, -1)
+	testing.expect_value(t, g.n_candidates, 0)
+	// After time away the port has new business.
+	do_cmd(g, .Undock, 0)
+	do_cmd(g, .Set_Speed, 0)
+	g.rations = 1000
+	do_cmd(g, .Sail, PORT_REFRESH)
+	do_cmd(g, .Dock, NO_ISLAND)
+	testing.expect(t, !g.quiet_port)
+	testing.expect(t, g.n_offers > 0)
+	testing.expect_value(t, g.last_call[0], g.turn)
+	// A dark-alley hand takes a turn too.
+	g.districts[0] += {.Dark_Alley}
+	do_cmd(g, .Open, int(Sub.Alley))
+	g.money = 1000
+	turn = g.turn
+	do_cmd(g, .Deal, 0)
+	testing.expect_value(t, g.turn, turn + 1)
+}
+
+@(test)
+merfolk_are_a_windfall :: proc(t: ^testing.T) {
+	g := new(Game)
+	defer free(g)
+	open_sea(g)
+	begin_encounter(g, .Merfolk)
+	f := g.foe
+	testing.expect(t, f.pearls >= MER_PEARLS_MIN && f.pearls < MER_PEARLS_MIN + MER_PEARLS_SPREAD)
+	testing.expect(t, f.coral >= MER_CORAL_MIN && f.coral < MER_CORAL_MIN + MER_CORAL_SPREAD)
+	g.foe.state = .Trading
+	g.money = 100_000
+	g.rations = 0
+	n := 0
+	for merfolk_buy(g, .Pearls) {n += 1}
+	testing.expect_value(t, n, f.pearls) // no more than they carry
+	testing.expect(t, !has_cmd(g, .Mer_Buy) || g.foe.coral > 0)
+	// They buy at most MER_WANTS of your goods, the dearest to them first.
+	g.cargo[.Flour], g.cargo[.Cutlasses] = 20, 3
+	v := merfolk_sell_all(g)
+	testing.expect(t, v > 0)
+	testing.expect_value(t, g.cargo[.Cutlasses], 0)
+	testing.expect_value(t, g.cargo[.Flour], 20 - (MER_WANTS - 3))
+	testing.expect_value(t, merfolk_offer(g), 0)
+}
+
+@(test)
+the_score_is_sale_value :: proc(t: ^testing.T) {
+	g := new(Game)
+	defer free(g)
+	trading_post(g)
+	g.money = 10_000
+	base := score(g)
+	testing.expect_value(t, base, g.money + ship_worth(g))
+	testing.expect_value(t, ship_worth(g), SHIPS[.Sloop].price / 2)
+	// Cargo counts at what it would sell for, so buying it never raises the score.
+	do_cmd(g, .Pick_Good, int(Good.Flour))
+	do_cmd(g, .Buy, 20)
+	testing.expect(t, score(g) < base)
+	// Fittings and the bell count at half their price.
+	g.fitted[.Copper] = 1
+	g.bell = .Sound
+	testing.expect_value(t, ship_worth(g), (SHIPS[.Sloop].price + FITTINGS[.Copper].price + BELL_PRICE) / 2)
+}
+
+@(test)
+relics_return_to_their_temples :: proc(t: ^testing.T) {
+	g := new(Game)
+	defer free(g)
+	title(g, 12)
+	voyage(g)
+	// Raised with the treasure.
+	at_wreck_of(g, 0)
+	g.crew[0].skills[.Spot] = 100
+	raised := false
+	for _ in 0 ..< 60 {
+		g.bell, g.health = .Sound, STAT_MAX
+		if dive(g).result == .Treasure {
+			raised = true
+			break
+		}
+	}
+	testing.expect(t, raised && g.wreck_state[0].relic)
+	d := g.wrecks[0].relic
+	// Not taken at the other demigod's temple.
+	other := d == .Ula ? Demigod.Tamaro : Demigod.Ula
+	at_temple(g, other)
+	testing.expect(t, !has_cmd(g, .Return_Relic))
+	// Returned at one of its own: favour, and regard at every island with one of its temples.
+	at_temple(g, d)
+	testing.expect(t, has_cmd(g, .Return_Relic))
+	favour0 := g.favour[d]
+	do_cmd(g, .Return_Relic, 0)
+	testing.expect(t, !g.wreck_state[0].relic)
+	testing.expect_value(t, g.favour[d], min(favour0 + RELIC_FAVOUR, FAVOUR_MAX))
+	for i in 0 ..< g.n_islands {
+		if g.has_temple[i] && g.temple[i] == d {testing.expect_value(t, g.regard[i], RELIC_REGARD)} else {testing.expect_value(t, g.regard[i], 0)}
+	}
+	testing.expect_value(t, g.logbook[g.n_logbook - 1].kind, Log_Kind.Relic)
+}
+
+at_wreck_of :: proc(g: ^Game, w: int) {
+	g.docked = NO_ISLAND
+	g.screen = .Sea
+	g.sub = .None
+	g.wreck_state[w].pieces = {0, 1, 2}
+	g.wrecks[w].guarded = false
+	g.ship.x, g.ship.y = g.wrecks[w].x + 0.5, g.wrecks[w].y
+	g.n_crew = 1
+	g.rations = 300
+	g.regard = {}
+}
+
+// Docked, as it were, at an island with a temple of d.
+at_temple :: proc(g: ^Game, d: Demigod) {
+	for i in 0 ..< g.n_islands {
+		if g.has_temple[i] && g.temple[i] == d {
+			g.docked = i
+			g.screen = .Docked
+			open(g, .Temple)
+			return
+		}
+	}
+}
+
+@(test)
+qa_pass_round_trips :: proc(t: ^testing.T) {
+	g := new(Game)
+	defer free(g)
+	title(g, 12)
+	voyage(g)
+	g.length = .Long
+	g.last_call[3] = 0
+	g.bought_at[.Rope] = 2
+	for i in 0 ..< g.n_islands {
+		if g.has_business[i] {
+			g.owned[i] = true
+			g.business_paid[i] = 98765
+			break
+		}
+	}
+	g.wreck_state[1] = {pieces = {0, 1, 2}, salvaged = true, relic = true}
+	buf: [SAVE_SIZE]u8
+	save_encode(g, &buf)
+	h := new(Game)
+	defer free(h)
+	testing.expect_value(t, save_decode(h, buf[:]), Load_Error.None)
+	testing.expect_value(t, h.length, Voyage_Length.Long)
+	testing.expect(t, h.last_call == g.last_call)
+	testing.expect(t, h.bought_at == g.bought_at)
+	testing.expect(t, h.business_paid == g.business_paid)
+	testing.expect(t, h.wreck_state == g.wreck_state)
+	// A relic aboard from an unsalvaged wreck is refused.
+	bad := buf
 	bad[SAVE_V13_SIZE] = 32
 	testing.expect_value(t, save_decode(h, bad[:]), Load_Error.Range)
 }

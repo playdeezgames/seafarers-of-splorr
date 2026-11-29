@@ -154,12 +154,13 @@ Cmd :: enum u8 {
 	Bless,
 	Lift,
 	Sell_Business,
-	Collect,
 	Act, // arg: Act, for the battle's current actor
 	Buy_Piece, // the dark alley's map piece (Phase 11)
 	Buy_Bell, // a diving bell, or mending it, at a shipyard
 	Dive,
 	Steer_Wreck, // arg: wreck
+	Length, // the Start screen: the next voyage length
+	Return_Relic, // arg: wreck, at a temple of its demigod
 }
 
 HEAD_FOR_PAGE :: MENU_MAX - 2 // islands a page when they do not all fit: leaves room for More and Back
@@ -220,11 +221,11 @@ Game :: struct {
 	has_business:  [ISLAND_MAX]bool, // a business for sale there, from the seed (Phase 10)
 	business_good: [ISLAND_MAX]Good, // and what it makes
 	owned:      [ISLAND_MAX]bool, // businesses you own
-	stockpile:  [ISLAND_MAX]int, // and what each has made for you to collect
+	business_paid: [ISLAND_MAX]int, // and what each has paid you since you bought it
 	has_temple: [ISLAND_MAX]bool, // a temple there, from the seed (Phase 10)
 	temple:     [ISLAND_MAX]Demigod, // and to whom
 	favour:     [Demigod]int,
-	favoured:   bit_set[Demigod], // reached FAVOURED: let favour fall to nothing and they curse you
+	favoured:   bit_set[Demigod], // reached FAVOURED (saved; it no longer brings a curse, since the QA pass)
 	plight:     [Plight]int, // turns left of each blessing and curse
 	age_days:   int, // the captain's age in turns (a year is YEAR_TURNS)
 	wrecks:     [WRECKS]Wreck, // from the seed (Phase 11)
@@ -233,6 +234,12 @@ Game :: struct {
 	bell:       Bell,
 	guardian:   int, // the encounter is wreck guardian-1's guardian; 0 for none
 	wreck_course: int, // the wreck a course is set for, or -1
+	length:     Voyage_Length, // the voyage's length (and the next one's, on the title and Start screens)
+	bests:      [Voyage_Length]int, // best retirement score for each length, on this browser
+	has_bests:  [Voyage_Length]bool,
+	last_call:  [ISLAND_MAX]int, // the turn each island's port business last refreshed, NEVER_SEEN for never
+	bought_at:  [Good]int, // the island where each good was last bought, or NO_ISLAND (regard counts sales only elsewhere)
+	quiet_port: bool, // docked within PORT_REFRESH of the last call: nothing new here
 	offers:     [OFFERS_MAX]Delivery, // at the docked island's delivery service
 	n_offers:   int,
 	carried:    [CARRY_MAX]Delivery,
@@ -292,9 +299,10 @@ Game :: struct {
 
 // A fresh game on the title screen; the title shows the world New voyage will build.
 title :: proc(g: ^Game, seed: u64) {
-	best, has_best, muted := g.best, g.has_best, g.muted
+	muted, length, bests, has_bests := g.muted, g.length, g.bests, g.has_bests
 	g^ = {}
-	g.best, g.has_best, g.muted = best, has_best, muted
+	g.muted, g.length, g.bests, g.has_bests = muted, length, bests, has_bests
+	g.best, g.has_best = bests[length], has_bests[length]
 	g.next_seed = seed
 	start_world(g, seed)
 	logf(g, "Welcome aboard.")
@@ -336,11 +344,14 @@ start_world :: proc(g: ^Game, seed: u64) {
 	start_weather(g)
 	g.notoriety = 0
 	g.regard, g.trade_credit = {}, {}
-	g.owned, g.stockpile = {}, {}
+	g.owned, g.business_paid = {}, {}
 	g.favour, g.favoured, g.plight = {}, {}, {}
 	start_age(g)
 	g.wreck_state, g.bell, g.guardian, g.wreck_course = {}, .None, 0, -1
 	g.map_offer = {wreck = -1}
+	for i in 0 ..< ISLAND_MAX {g.last_call[i] = NEVER_SEEN}
+	for good in Good {g.bought_at[good] = NO_ISLAND}
+	g.quiet_port = false
 	g.n_candidates, g.n_logbook, g.wage_turns, g.log_page = 0, 0, 0, 0
 	if g.n_islands > 0 {
 		if x, y, ok := mooring(g, 0); ok {
@@ -350,6 +361,7 @@ start_world :: proc(g: ^Game, seed: u64) {
 	}
 	look(g)
 	make_offers(g)
+	if g.docked != NO_ISLAND {g.last_call[g.docked] = g.turn}
 	record_prices(g)
 }
 
@@ -385,6 +397,7 @@ menu :: proc(g: ^Game) -> (m: Menu) {
 			addf(g, &m, .Begin, int(Profession.Custom), "Set sail (%d left)", points_left(g))
 			return
 		}
+		addf(g, &m, .Length, 0, "Voyage: %s, %d turns", LENGTH_NAMES[g.length], LENGTH_TURNS[g.length])
 		add(g, &m, "Quick start", .Begin, QUICK)
 		for p in Profession.Hunter ..= Profession.Warrior {add(g, &m, PROFESSION_NAMES[p], .Begin, int(p))}
 		add(g, &m, "Custom", .Open, int(Sub.Custom))
@@ -480,15 +493,12 @@ menu :: proc(g: ^Game) -> (m: Menu) {
 			}
 			if can_bless(g) {addf(g, &m, .Bless, 0, "Ask a blessing (%d favour)", BLESSING_COST)}
 			if p, ok := liftable(g); ok {addf(g, &m, .Lift, 0, "Lift %s (%d)", PLIGHT_NAMES[p], LIFT_COST)}
+			if w, ok := relic_for_temple(g); ok {addf(g, &m, .Return_Relic, w, "Return %s", relic_name(g, w))}
 			add(g, &m, "Back", .Back)
 			return
 		case .Business:
 			i := g.docked
 			if g.owned[i] {
-				good := g.business_good[i]
-				if g.stockpile[i] > 0 && hold_used(g) + GOODS[good].tons <= hold_tons(g) {
-					addf(g, &m, .Collect, 0, "Collect %d %s", g.stockpile[i], GOODS[good].name)
-				}
 				addf(g, &m, .Sell_Business, 0, "Sell it, %d", business_price(g, i) / 2)
 			} else if business_price(g, i) <= g.money {
 				addf(g, &m, .Buy_Business, 0, "Buy it, %d", business_price(g, i))
@@ -626,7 +636,7 @@ crew_menu :: proc(g: ^Game, m: ^Menu) {
 		}
 		if g.screen == .Sea || g.rats > 0 {put(g, m, .Open, int(Sub.Orders), "Orders")}
 	case .Orders:
-		if g.screen == .Sea {put(g, m, .Fish, 0, fmt.bprintf(g.menu_text[m.n][:], "Fish (%d turns)", FISH_TURNS))}
+		if g.screen == .Sea {put(g, m, .Fish, 0, fmt.bprintf(g.menu_text[m.n][:], "Fish a turn (%s water)", WATERS_NAMES[waters_here(g)]))}
 		if g.rats > 0 {put(g, m, .Hunt_Rats, 0, fmt.bprintf(g.menu_text[m.n][:], "Hunt rats (%d turns)", HUNT_TURNS))}
 	case .Member:
 		// Lessons this member can take here (only those you can pay for, below the cap).
@@ -786,9 +796,9 @@ encounter_menu :: proc(g: ^Game, m: ^Menu) {
 			put(m, .Command, 0, "Take command")
 			put(m, .Flee, 0, "Flee")
 		} else if f.state == .Trading {
-			put(m, .Mer_Buy, int(Good.Pearls), fmt.bprintf(g.menu_text[m.n][:], "Buy a pearl, %d", merfolk_sells(g, .Pearls)))
-			put(m, .Mer_Buy, int(Good.Coral), fmt.bprintf(g.menu_text[m.n][:], "Buy coral, %d", merfolk_sells(g, .Coral)))
-			if v := merfolk_offer(g); v > 0 {put(m, .Mer_Sell, 0, fmt.bprintf(g.menu_text[m.n][:], "Sell cargo, %d", v))}
+			if f.pearls > 0 {put(m, .Mer_Buy, int(Good.Pearls), fmt.bprintf(g.menu_text[m.n][:], "Buy a pearl, %d (%d left)", merfolk_sells(g, .Pearls), f.pearls))}
+			if f.coral > 0 {put(m, .Mer_Buy, int(Good.Coral), fmt.bprintf(g.menu_text[m.n][:], "Buy coral, %d (%d left)", merfolk_sells(g, .Coral), f.coral))}
+			if v := merfolk_offer(g); v > 0 {put(m, .Mer_Sell, 0, fmt.bprintf(g.menu_text[m.n][:], "Sell them cargo, %d", v))}
 			put(m, .Mer_Trade, 0, "Done trading")
 		} else {
 			put(m, .Mer_Trade, 1, "Trade")
@@ -894,6 +904,13 @@ do_cmd :: proc(g: ^Game, cmd: Cmd, arg: int) {
 		g.sub = .None
 		g.cursor = 0
 		g.spent = {}
+	case .Length:
+		if g.screen != .Start || g.sub == .Custom {return}
+		ORDER := [4]Voyage_Length{.Short, .Normal, .Long, .Marathon}
+		k := 0
+		for l, j in ORDER {if l == g.length {k = j}}
+		g.length = ORDER[(k + 1) % 4]
+		g.best, g.has_best = g.bests[g.length], g.has_bests[g.length]
 	case .Begin:
 		if g.screen != .Start {return}
 		if arg == QUICK {
@@ -1114,7 +1131,7 @@ do_cmd :: proc(g: ^Game, cmd: Cmd, arg: int) {
 		if g.sub != .Encounter || g.foe.state != .Trading {return}
 		v := merfolk_sell_all(g)
 		sound(g, .Coins)
-		logf(g, "Sold them your cargo: %d.", v)
+		logf(g, "Sold them goods: %d.", v)
 		g.want_save = true
 	case .Put_Ashore:
 		if g.sub != .Passenger || !put_ashore(g, g.pick) {return}
@@ -1223,6 +1240,9 @@ do_cmd :: proc(g: ^Game, cmd: Cmd, arg: int) {
 			logf(g, "Nothing to dock at.")
 			return
 		}
+		// Coming alongside takes a turn (the QA pass, November 29, 2026).
+		if !tick(g, false) {return}
+		report_spoiled(g)
 		g.docked = target
 		g.course, g.wreck_course = NO_ISLAND, -1
 		g.screen = .Docked
@@ -1247,13 +1267,23 @@ do_cmd :: proc(g: ^Game, cmd: Cmd, arg: int) {
 		}
 		if w := settle_crew(g); w > 0 {logf(g, "Wages paid: %d.", w)}
 		if rats_board(g) > 0 {logf(g, "Rats come aboard!")}
-		if got := collect(g); got > 0 {logf(g, "Collected %d %s from %s.", got, GOODS[g.business_good[target]].name, BUSINESS_NAMES[g.business_good[target]])}
-		make_offers(g)
-		make_candidates(g)
-		make_fare_offers(g)
-		make_map_offer(g)
+		// The port's business (offers, passengers, sailors, the map seller, the vendor's stock) is new only after
+		// PORT_REFRESH turns away, so docking again at once rerolls nothing (the QA pass, November 29, 2026).
+		g.quiet_port = g.last_call[target] != NEVER_SEEN && g.turn - g.last_call[target] < PORT_REFRESH
+		if g.quiet_port {
+			g.n_offers, g.n_candidates, g.n_fare_offers = 0, 0, 0
+			g.map_offer = {wreck = -1}
+			g.vendor_stock = 0
+			logf(g, "Nothing new since your last call.")
+		} else {
+			g.last_call[target] = g.turn
+			make_offers(g)
+			make_candidates(g)
+			make_fare_offers(g)
+			make_map_offer(g)
+			g.vendor_stock = VENDOR_STOCK
+		}
 		record_prices(g)
-		g.vendor_stock = VENDOR_STOCK
 		g.want_save = true
 	case .Careen:
 		if arg < 0 || arg > int(max(Side)) {return}
@@ -1368,6 +1398,17 @@ do_cmd :: proc(g: ^Game, cmd: Cmd, arg: int) {
 		sound(g, .Win)
 		logf(g, "The %s is lifted.", PLIGHT_NAMES[p])
 		g.want_save = true
+	case .Return_Relic:
+		if g.sub != .Temple {return}
+		d, _ := temple_here(g)
+		if !return_relic(g, arg) {
+			sound(g, .Deny)
+			return
+		}
+		sound(g, .Win)
+		logf(g, "%s rejoices: +%d favour,", DEMIGOD_SHORT[d], RELIC_FAVOUR)
+		logf(g, "and their islands honour you.")
+		g.want_save = true
 	case .Buy_Business:
 		if g.sub != .Business || !buy_business(g) {
 			sound(g, .Deny)
@@ -1382,15 +1423,6 @@ do_cmd :: proc(g: ^Game, cmd: Cmd, arg: int) {
 			sound(g, .Coins)
 			logf(g, "Sold for %d.", v)
 			g.want_save = true
-		}
-	case .Collect:
-		if g.sub != .Business {return}
-		if n := collect(g); n > 0 {
-			logf(g, "Collected %d %s.", n, GOODS[g.business_good[g.docked]].name)
-			g.want_save = true
-		} else {
-			sound(g, .Deny)
-			logf(g, "The hold is full.")
 		}
 	case .Abandon:
 		if g.sub != .Carried_Detail || g.pick < 0 || g.pick >= g.n_carried {return}
@@ -1428,6 +1460,9 @@ do_cmd :: proc(g: ^Game, cmd: Cmd, arg: int) {
 		}
 		sound(g, .Deal)
 		g.cursor = 0
+		// A hand takes a turn (the QA pass, November 29, 2026): gambling competes with sailing.
+		if !tick(g, false) {return}
+		report_spoiled(g)
 		if is_pair(g.hand[0], g.hand[1]) {logf(g, "A pair: any bet loses.")}
 		g.want_save = true
 	case .Bet:
@@ -1517,7 +1552,8 @@ do_cmd :: proc(g: ^Game, cmd: Cmd, arg: int) {
 		case .Treasure:
 			sound(g, .Win)
 			logf(g, "Treasure! %d in gold,", rep.chest)
-			logf(g, "%d pearls and %d coral.", rep.pearls, rep.coral)
+			logf(g, "%d pearls and %d coral,", rep.pearls, rep.coral)
+			logf(g, "and %s, sacred to %s.", relic_name(g, rep.wreck), DEMIGOD_SHORT[g.wrecks[rep.wreck].relic])
 		case .Failed:
 			if g.screen == .Sea {
 				sound(g, .Bell)
@@ -1541,9 +1577,11 @@ do_cmd :: proc(g: ^Game, cmd: Cmd, arg: int) {
 		g.n_candidates = 0 // and so do the sailors at the tavern
 		g.n_fare_offers = 0 // and the travellers
 		g.map_offer = {wreck = -1} // and the map seller
+		g.quiet_port = false
 		g.screen = .Sea
 		open(g, .None)
 		g.want_save = true
+		if tick(g, false) {report_spoiled(g)} // casting off takes a turn (the QA pass, November 29, 2026)
 	}
 }
 

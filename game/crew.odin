@@ -80,7 +80,7 @@ SKILL_POINTS :: 120 // a custom captain's points
 SKILL_STEP :: 10
 SKILL_CAP :: 90 // no skill is raised past this at the start
 CREW_MAX :: 7 // the captain and six
-START_CREW :: 3
+START_CREW :: 0 // the captain sails alone at first (the user's choice, November 29, 2026; it was three)
 CANDIDATES_MAX :: 3
 TAVERN_CHANCE :: 50
 WAGE_PERIOD :: 10 // wages are counted per ten turns
@@ -97,7 +97,7 @@ notorious :: proc(g: ^Game) {g.notoriety = min(g.notoriety + NOTORIETY_STEP, NOT
 asking_wage :: proc(g: ^Game, base: int) -> int {
 	return clamp((base * (100 + g.notoriety) + 99) / 100, 1, WAGE_MAX)
 }
-FISH_TURNS :: 5
+FISH_TURNS :: 1 // a Fish order (the user's choice after the QA pass, November 29, 2026)
 QUICK :: -1 // Begin's arg for a quick start
 NAME_LEN :: 8
 
@@ -163,7 +163,7 @@ plain_captain :: proc(g: ^Game) {
 }
 
 // Starts a voyage on a fresh world with a captain of the given profession and skills, and (normally) a starting crew.
-begin_voyage :: proc(g: ^Game, p: Profession, skills: [Skill]int, with_crew := true) {
+begin_voyage :: proc(g: ^Game, p: Profession, skills: [Skill]int, crew := START_CREW) {
 	start_world(g, g.next_seed)
 	g.next_seed = rng_next(&g.rng)
 	r := rng_make(g.seed ~ 0xC4_E3_00_57)
@@ -175,11 +175,9 @@ begin_voyage :: proc(g: ^Game, p: Profession, skills: [Skill]int, with_crew := t
 	}
 	g.n_crew = 1
 	start_age(g)
-	if with_crew {
-		for _ in 0 ..< START_CREW {
-			g.crew[g.n_crew] = hireling(&r)
-			g.n_crew += 1
-		}
+	for _ in 0 ..< crew {
+		g.crew[g.n_crew] = hireling(&r)
+		g.n_crew += 1
 	}
 	g.turn = 0
 	g.screen = g.docked == NO_ISLAND ? .Sea : .Docked
@@ -359,20 +357,6 @@ dismiss :: proc(g: ^Game, k: int) -> bool {
 	return true
 }
 
-// Fish for FISH_TURNS turns, the ship hove to. Each turn a Track roll lands 2 to 8 rations. Returns the catch.
-fish :: proc(g: ^Game) -> int {
-	caught := 0
-	for _ in 0 ..< FISH_TURNS {
-		if roll(g, .Track) {
-			n := 2 + rng_below(&g.rng, 7)
-			g.rations = min(g.rations + n, RATIONS_MAX)
-			caught += n
-		}
-		if !tick(g, false) {break}
-	}
-	return caught
-}
-
 // The captain's log (feature, November 27, 2026): the voyage's notable events, shown on the retirement screen and
 // from the chart. When it is full the oldest entry after the first is dropped.
 LOGBOOK_MAX :: 64
@@ -395,6 +379,7 @@ Log_Kind :: enum u8 {
 	Trained, // value: a member's name seed
 	Map, // value: wreck (Phase 11)
 	Treasure, // value: the chest's money
+	Relic, // value: wreck, its relic returned
 }
 
 Log_Entry :: struct {
@@ -467,6 +452,9 @@ logbook_text :: proc(g: ^Game, e: Log_Entry, buf: []u8) -> string {
 		return fmt.bprintf(buf, "%d: Wreck %d's map whole, %s.", e.turn, e.value + 1, at)
 	case .Treasure:
 		return fmt.bprintf(buf, "%d: Raised a treasure: %d.", e.turn, e.value)
+	case .Relic:
+		name := e.value >= 0 && e.value < WRECKS ? relic_name(g, e.value) : "a relic"
+		return fmt.bprintf(buf, "%d: Returned %s at %s.", e.turn, name, at)
 	}
 	return ""
 }

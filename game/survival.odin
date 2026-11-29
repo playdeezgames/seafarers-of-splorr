@@ -2,8 +2,37 @@ package game
 
 // Staying alive (Phase 2): rations, satiety and health, hull fouling, careening, and the end of the voyage.
 
-TURN_LIMIT :: 2500 // the voyage ends in retirement when the turn count reaches this
-START_RATIONS :: 1000
+TURN_LIMIT :: 2500 // a normal voyage ends in retirement when the turn count reaches this
+TURN_MAX :: 10_000 // the longest voyage
+START_RATIONS :: 300 // three tons (rations take hold space since the QA pass, November 29, 2026)
+RATIONS_A_TON :: 100
+
+// Voyage lengths (the user's request after the QA pass, November 29, 2026). Each keeps its own best score.
+Voyage_Length :: enum u8 {
+	Normal,
+	Short,
+	Long,
+	Marathon,
+}
+
+LENGTH_TURNS := [Voyage_Length]int {
+	.Short    = 1000,
+	.Normal   = TURN_LIMIT,
+	.Long     = 5000,
+	.Marathon = TURN_MAX,
+}
+
+LENGTH_NAMES := [Voyage_Length]string {
+	.Short    = "short",
+	.Normal   = "normal",
+	.Long     = "long",
+	.Marathon = "marathon",
+}
+
+turn_limit :: proc(g: ^Game) -> int {return LENGTH_TURNS[g.length]}
+
+// The tons the rations take: a ton for every RATIONS_A_TON or part of one.
+ration_tons :: proc(rations: int) -> int {return (rations + RATIONS_A_TON - 1) / RATIONS_A_TON}
 RATIONS_MAX :: 100_000
 STAT_MAX :: 100 // satiety and health run 0 ..= 100
 FOUL_PER_TURN :: 5 // fouling per side per turn under way, in ten-thousandths
@@ -62,7 +91,7 @@ tick :: proc(g: ^Game, under_way: bool) -> bool {
 	if under_way {
 		for s in Side {g.foul[s] = min(g.foul[s] + foul_per_turn(g), FOUL_MAX)}
 	}
-	g.wage_turns = min(g.wage_turns + 1, TURN_LIMIT)
+	g.wage_turns = min(g.wage_turns + 1, TURN_MAX)
 	g.turn += 1
 	if in_storm(g) {
 		n := storm_hit(g)
@@ -79,16 +108,55 @@ tick :: proc(g: ^Game, under_way: bool) -> bool {
 		end_voyage(g, .Starved)
 		return false
 	}
-	if g.turn >= TURN_LIMIT {
+	if g.turn >= turn_limit(g) {
 		end_voyage(g, .Retired)
 		return false
 	}
 	return true
 }
 
-// Net worth: money plus the cargo at its base value (the user's choice of score, November 27, 2026).
+// Net worth: money plus everything at what it would sell for (the user's choice after the QA pass, November 29, 2026;
+// it was money and the cargo at base value): the cargo at the nearest island that buys it, businesses at resale, and
+// the ship, fittings and diving bell at trade-in.
 score :: proc(g: ^Game) -> int {
-	return g.money + cargo_value(g) + business_worth(g)
+	return g.money + cargo_worth(g) + business_worth(g) + ship_worth(g)
+}
+
+// What the cargo would fetch, each good sold at the nearest island that buys it (at base value with no islands).
+cargo_worth :: proc(g: ^Game) -> int {
+	v := 0
+	for good in Good {
+		n := g.cargo[good]
+		if n == 0 {continue}
+		at, d := NO_ISLAND, f32(1e9)
+		for i in 0 ..< g.n_islands {
+			if !is_sea_good(good) && good not_in g.trades[i] {continue}
+			if e := island_distance(g, i, g.ship.x, g.ship.y); e < d {at, d = i, e}
+		}
+		if at == NO_ISLAND {
+			v += n * base_value(good)
+			continue
+		}
+		saved := g.markets[at]
+		for _ in 0 ..< n {
+			v += your_take(g, at, good)
+			nudge(&g.markets[at].supply, GOODS[good].recipe, 1)
+		}
+		g.markets[at] = saved
+	}
+	return v
+}
+
+// The ship, its fittings and the diving bell at trade-in: half their price (a damaged bell less its mending).
+ship_worth :: proc(g: ^Game) -> int {
+	v := trade_in(g)
+	for f in Fitting {v += g.fitted[f] * FITTINGS[f].price * TRADE_IN_PERCENT / 100}
+	switch g.bell {
+	case .None:
+	case .Sound: v += BELL_PRICE * TRADE_IN_PERCENT / 100
+	case .Damaged: v += (BELL_PRICE - BELL_MEND) * TRADE_IN_PERCENT / 100
+	}
+	return v
 }
 
 end_voyage :: proc(g: ^Game, o: Outcome) {
@@ -107,6 +175,7 @@ end_voyage :: proc(g: ^Game, o: Outcome) {
 		logf(g, "You retire from the sea.")
 		if s := score(g); s > g.best || !g.has_best {
 			g.best, g.has_best, g.new_best = s, true, true
+			g.bests[g.length], g.has_bests[g.length] = s, true
 			g.want_best = true
 		}
 	case .Starved:

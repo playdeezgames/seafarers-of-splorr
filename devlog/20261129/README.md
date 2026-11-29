@@ -27,3 +27,40 @@ Not posted. A working record.
 - **Fix:** the dark alley's table text had been centred on the old 240-wide view since the move to 800 by 480; it is
   centred on its box again.
 - 119 tests (eight new).
+
+## The QA pass (the user's decisions, November 29, 2026)
+
+Before Phase 12 the user asked for a thorough QA pass: exploits, fun against chores, meaningful trade-offs, and
+whether each system belongs. Claude measured every money source with a native harness running the real rules over
+twenty worlds. It found free rerolls in port, unlimited merfolk pearls, a positive dark alley at top Gaming,
+reputation for sale by buying and selling back, a score inflated by cheap cargo, and businesses as the obvious buy;
+treasure about broke even. The user chose:
+
+- **Port time: both.** Docking and casting off each take a turn, and an island's offers, passengers, sailors, map
+  seller and vendor stock are new only after 20 turns away ("Nothing new since your last call").
+- **Merfolk: a capped windfall.** They carry 3 to 8 pearls and 2 to 6 coral and buy at most ten of your goods, the
+  dearest to them first; a meeting is worth a few hundred.
+- **Score: money plus sale value.** Cargo at the nearest island that buys it, businesses at resale (half their
+  price), and the ship, fittings and diving bell at trade-in (half).
+- **Treasure: relics.** Each wreck also holds a relic sacred to Ula or Tamaro (no hold space). Returned at any of
+  that demigod's temples it wins 200 favour and 25 regard at every island with one of their temples.
+- **Businesses: output feeds the market.** No stockpile or collecting: each month's output is sold into the island's
+  market a unit at a time and the takings come straight to you, so a flooded market pays less and the good gets
+  cheaper there. Price raised to 25 months' output. Over a normal voyage one bought at the start returned 1.1 to 3.9
+  times its price in the harness, depending on its market.
+- **Gods and age:** no curse for letting favour lapse; every captain starts at 40.
+- **Voyage lengths:** short (1,000 turns), normal (2,500), long (5,000) or marathon (10,000), chosen on the Start
+  screen; each keeps its own best score on the browser (normal keeps its old key).
+- **Grinds:** a dark-alley hand takes a turn; regard comes only from sales, and not from selling a good back at the
+  island where it was last bought.
+- **Rations take hold space:** a ton for every hundred. A voyage starts with 300 (three tons).
+- **Fishing** (the user's design): useful but desperate. Four fishing grounds wander the sea on slow circles (about a
+  tile every 20 turns), worked out from the seed and the turn. The water is good near a ground's heart, fair further
+  out and poor beyond; the HUD's bottom line says which where you are, but the grounds are on no chart. A Fish order
+  takes one turn: about a ration in poor water, about three in fair, and six to eleven in good water depending on
+  Track, against the four a crew of four eats.
+- **The captain sails alone at first** (the user's note that three crew made the start harder): hire crew at a
+  tavern when you can afford them.
+- **Save version 15** adds the voyage length, each island's last call, where each good was last bought, the merfolk's
+  stock, each business's takings and relics aboard. Older saves load as normal voyages.
+- 125 tests (six new for the QA pass, and the fishing test rewritten).

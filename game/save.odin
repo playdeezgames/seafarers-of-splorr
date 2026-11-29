@@ -6,6 +6,15 @@ import "core:math"
 // world is rebuilt from the seed, so a new generator makes an old save describe a different sea). An older version is
 // refused with Load_Error.Version and the page says so.
 //
+// Version 15 (the QA pass, November 29, 2026) is version 14 followed by:
+//  u8          the voyage's length, by Voyage_Length
+//  u16 x 40    the turn each island's port business last refreshed, 0xFFFF for never
+//  i8 x 12     the island each land good was last bought at, -1 for none
+//  u8 x 3      merfolk met: pearls and coral left to sell, goods they will still buy
+//  u32 x 40    what each business has paid you
+// and in version 14's wreck bytes, bit 5: its relic is aboard. Business stockpiles (version 13) are no longer used.
+// Older versions load as normal voyages; their rations now take hold space, so an old hold may be over full.
+//
 // Version 14 (Phase 11, sunken treasure) is version 13 followed by:
 //  u8 x 3      each wreck: bits 0-2 the map pieces held, bit 3 salvaged, bit 4 its guardian beaten
 //  u8          the diving bell: 0 none, 1 sound, 2 damaged
@@ -107,7 +116,7 @@ import "core:math"
 // 34  u8     speed (percent)
 // 35  u8     docked island, 255 at sea
 // 36  u64    charted islands, bit i for island i
-SAVE_VERSION :: 14
+SAVE_VERSION :: 15
 SAVE_V4_SIZE :: 82 + ISLAND_MAX * len(Commodity) * 4
 SAVE_V5_SIZE :: SAVE_V4_SIZE + 2 * (1 + 12 * 3) + 1 + 2
 SAVE_V6_SIZE :: SAVE_V5_SIZE + ISLAND_MAX * (2 + 2 * LAND_GOODS)
@@ -123,7 +132,8 @@ STORM_BYTES :: 12
 SAVE_V11_SIZE :: SAVE_V10_SIZE + 8 + 2 + 1 + 1 + STORMS_MAX * STORM_BYTES + 2
 SAVE_V12_SIZE :: SAVE_V11_SIZE + 2
 SAVE_V13_SIZE :: SAVE_V12_SIZE + ISLAND_MAX + 8 + 2 * ISLAND_MAX + 2 * len(Demigod) + 1 + 2 * len(Plight) + 4
-SAVE_SIZE :: SAVE_V13_SIZE + WRECKS + 1 + 1 + 5 + 1
+SAVE_V14_SIZE :: SAVE_V13_SIZE + WRECKS + 1 + 1 + 5 + 1
+SAVE_SIZE :: SAVE_V14_SIZE + 1 + 2 * ISLAND_MAX + LAND_GOODS + 3 + 4 * ISLAND_MAX
 NOT_SEEN :: 0xFFFF
 PRICE_MAX :: 60_000
 SAVE_V3_SIZE :: 58
@@ -236,7 +246,6 @@ save_encode :: proc(g: ^Game, buf: ^[SAVE_SIZE]u8) {
 	for i in 0 ..< ISLAND_MAX {
 		buf[at13 + i] = u8(i8(g.regard[i]))
 		if g.owned[i] {owned |= 1 << u64(i)}
-		put_u16(buf[at13 + ISLAND_MAX + 8 + 2 * i:], u16(g.stockpile[i]))
 	}
 	put_u64(buf[at13 + ISLAND_MAX:], owned)
 	at13 += ISLAND_MAX + 8 + 2 * ISLAND_MAX
@@ -253,6 +262,7 @@ save_encode :: proc(g: ^Game, buf: ^[SAVE_SIZE]u8) {
 		b := transmute(u8)st.pieces
 		if st.salvaged {b |= 8}
 		if st.beaten {b |= 16}
+		if st.relic {b |= 32}
 		buf[at14 + w] = b
 	}
 	at14 += WRECKS
@@ -264,6 +274,16 @@ save_encode :: proc(g: ^Game, buf: ^[SAVE_SIZE]u8) {
 	put_u16(buf[at14 + 4:], u16(o.price))
 	buf[at14 + 6] = (o.fake ? 1 : 0) | (o.spotted ? 2 : 0)
 	buf[at14 + 7] = g.wreck_course < 0 ? 255 : u8(g.wreck_course)
+	at15 := SAVE_V14_SIZE
+	buf[at15] = u8(g.length)
+	at15 += 1
+	for i in 0 ..< ISLAND_MAX {put_u16(buf[at15 + 2 * i:], g.last_call[i] == NEVER_SEEN ? 0xFFFF : u16(g.last_call[i]))}
+	at15 += 2 * ISLAND_MAX
+	for k in 0 ..< LAND_GOODS {buf[at15 + k] = u8(i8(g.bought_at[Good(k)]))}
+	at15 += LAND_GOODS
+	buf[at15], buf[at15 + 1], buf[at15 + 2] = u8(g.foe.pearls), u8(g.foe.coral), u8(g.foe.wants)
+	at15 += 3
+	for i in 0 ..< ISLAND_MAX {put_u32(buf[at15 + 4 * i:], u32(max(g.business_paid[i], 0)))}
 	at := 82
 	for i in 0 ..< ISLAND_MAX {
 		for c in Commodity {
@@ -280,7 +300,7 @@ save_decode :: proc(g: ^Game, data: []u8) -> Load_Error {
 	if data[0] != 'S' || data[1] != 'O' || data[2] != 'S' {return .Magic}
 	version := data[3]
 	if version < 2 || version > SAVE_VERSION {return .Version} // before the size: versions differ in size
-	sizes := [15]int{0, 0, SAVE_V2_SIZE, SAVE_V3_SIZE, SAVE_V4_SIZE, SAVE_V5_SIZE, SAVE_V6_SIZE, SAVE_V7_SIZE, SAVE_V8_SIZE, SAVE_V9_SIZE, SAVE_V10_SIZE, SAVE_V11_SIZE, SAVE_V12_SIZE, SAVE_V13_SIZE, SAVE_SIZE}
+	sizes := [16]int{0, 0, SAVE_V2_SIZE, SAVE_V3_SIZE, SAVE_V4_SIZE, SAVE_V5_SIZE, SAVE_V6_SIZE, SAVE_V7_SIZE, SAVE_V8_SIZE, SAVE_V9_SIZE, SAVE_V10_SIZE, SAVE_V11_SIZE, SAVE_V12_SIZE, SAVE_V13_SIZE, SAVE_V14_SIZE, SAVE_SIZE}
 	if len(data) != sizes[version] {return .Size}
 	turn := get_u32(data[20:])
 	turn_saved := turn
@@ -288,7 +308,7 @@ save_decode :: proc(g: ^Game, data: []u8) -> Load_Error {
 	y := transmute(f32)get_u32(data[28:])
 	heading := int(get_u16(data[32:]))
 	speed := int(data[34])
-	if turn >= TURN_LIMIT {return .Range} // a voyage at the limit has ended and is not saved
+	if turn >= TURN_MAX {return .Range} // a voyage at the limit has ended and is not saved (checked against its length below)
 	if !in_world(x) || !in_world(y) {return .Range}
 	if heading >= 360 || speed > 100 {return .Range}
 
@@ -376,7 +396,7 @@ save_decode :: proc(g: ^Game, data: []u8) -> Load_Error {
 		t.n_candidates = n
 		at += 1 + CANDIDATES_MAX * MEMBER_BYTES
 		t.wage_turns = int(get_u16(data[at:]))
-		if t.wage_turns > TURN_LIMIT {return .Range}
+		if t.wage_turns > TURN_MAX {return .Range}
 		at += 2
 		n = int(data[at])
 		if n > LOGBOOK_MAX {return .Range}
@@ -503,13 +523,11 @@ save_decode :: proc(g: ^Game, data: []u8) -> Load_Error {
 		owned := get_u64(data[at + ISLAND_MAX:])
 		for i in 0 ..< ISLAND_MAX {
 			r := int(transmute(i8)data[at + i])
-			stock := int(get_u16(data[at + ISLAND_MAX + 8 + 2 * i:]))
 			own := owned & (1 << u64(i)) != 0
 			if r < -REGARD_MAX || r > REGARD_MAX {return .Range}
-			if i >= t.n_islands && (r != 0 || own || stock != 0) {return .Range}
+			if i >= t.n_islands && (r != 0 || own) {return .Range}
 			if own && !t.has_business[i] {return .Range}
-			if stock > 0 && (!own || stock > business_hold(t, i)) {return .Range}
-			t.regard[i], t.owned[i], t.stockpile[i] = r, own, stock
+			t.regard[i], t.owned[i] = r, own
 		}
 		at += ISLAND_MAX + 8 + 2 * ISLAND_MAX
 		for d in Demigod {
@@ -533,8 +551,9 @@ save_decode :: proc(g: ^Game, data: []u8) -> Load_Error {
 		at := SAVE_V13_SIZE
 		for w in 0 ..< WRECKS {
 			b := data[at + w]
-			if b >= 32 {return .Range}
-			t.wreck_state[w] = {pieces = transmute(bit_set[0 ..< PIECES; u8])(b & 7), salvaged = b & 8 != 0, beaten = b & 16 != 0}
+			if b >= (version >= 15 ? 64 : 32) {return .Range}
+			t.wreck_state[w] = {pieces = transmute(bit_set[0 ..< PIECES; u8])(b & 7), salvaged = b & 8 != 0, beaten = b & 16 != 0, relic = b & 32 != 0}
+			if t.wreck_state[w].relic && !t.wreck_state[w].salvaged {return .Range}
 		}
 		at += WRECKS
 		if data[at] > u8(max(Bell)) {return .Range}
@@ -557,12 +576,41 @@ save_decode :: proc(g: ^Game, data: []u8) -> Load_Error {
 			if t.wreck_course >= WRECKS || !wreck_known(t, t.wreck_course) || t.course != NO_ISLAND {return .Range}
 		}
 	}
-	if hold_used(t) > hold_tons(t) {return .Range} // after the ship and the cargo are both read
+	if version >= 15 {
+		at := SAVE_V14_SIZE
+		if data[at] > u8(max(Voyage_Length)) {return .Range}
+		t.length = Voyage_Length(data[at])
+		at += 1
+		for i in 0 ..< ISLAND_MAX {
+			c := get_u16(data[at + 2 * i:])
+			if c == 0xFFFF {continue}
+			if int(c) > int(turn) || i >= t.n_islands {return .Range}
+			t.last_call[i] = int(c)
+		}
+		at += 2 * ISLAND_MAX
+		for k in 0 ..< LAND_GOODS {
+			b := int(transmute(i8)data[at + k])
+			if b < NO_ISLAND || b >= t.n_islands {return .Range}
+			t.bought_at[Good(k)] = b
+		}
+		at += LAND_GOODS
+		t.foe.pearls, t.foe.coral, t.foe.wants = int(data[at]), int(data[at + 1]), int(data[at + 2])
+		if t.foe.pearls > MER_PEARLS_MIN + MER_PEARLS_SPREAD || t.foe.coral > MER_CORAL_MIN + MER_CORAL_SPREAD || t.foe.wants > MER_WANTS {return .Range}
+		at += 3
+		for i in 0 ..< ISLAND_MAX {
+			t.business_paid[i] = int(get_u32(data[at + 4 * i:]))
+			if t.business_paid[i] > 0 && !t.owned[i] {return .Range}
+		}
+	}
+	if version < 15 && t.foe.kind == .Merfolk {t.foe.pearls, t.foe.coral, t.foe.wants = MER_PEARLS_MIN, MER_CORAL_MIN, MER_WANTS}
+	if int(turn) >= turn_limit(t) {return .Range}
+	if version >= 15 && hold_used(t) > hold_tons(t) {return .Range} // after the ship, cargo and rations are read (rations took no space before)
 	t.rng.state = get_u64(data[12:])
 	t.turn = int(turn)
 	t.next_seed = g.next_seed
 	t.muted = g.muted
-	t.best, t.has_best = g.best, g.has_best
+	t.bests, t.has_bests = g.bests, g.has_bests
+	t.best, t.has_best = g.bests[t.length], g.has_bests[t.length]
 	t.log, t.log_len = g.log, g.log_len
 	if version < 6 {
 		for i in 0 ..< ISLAND_MAX {t.seen[i] = {turn = NEVER_SEEN}}

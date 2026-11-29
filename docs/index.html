@@ -21,8 +21,8 @@
   Keys: arrows or W/S, Enter, Esc, 1 to 9, M to mute.<br>
   <span class="ll-only" hidden><a href="#" id="feedback-link">Send feedback</a> · </span><a href="https://thegrumpygamedev.itch.io/">itch.io</a> · <a href="https://playdeezgames.github.io/oeuvre-of-splorr/">more games</a>
 </footer>
-<script type="text/javascript" src="odin.js?v=9fe31ca-1795946962"></script>
-<script src="lootlocker.js?v=9fe31ca-1795946962"></script>
+<script type="text/javascript" src="odin.js?v=c341ae3-1795950149"></script>
+<script src="lootlocker.js?v=c341ae3-1795950149"></script>
 <script>
   // Feedback through the shared SPLORR!! LootLocker kit (splorr/Tech/LootLocker.md in the vault). This game has no
   // LootLocker game yet: until domain and key are filled in and the console has Game feedback categories, the
@@ -60,12 +60,12 @@
   fit();
 
   const tiles = new Image();
-  tiles.src = "natural.png?v=9fe31ca-1795946962"; // Bountiful Bits Natural, coloured, no background: 10 by 10 tiles, no gaps
+  tiles.src = "natural.png?v=c341ae3-1795950149"; // Bountiful Bits Natural, coloured, no background: 10 by 10 tiles, no gaps
 
   // Bitmap font: m6x11, ASCII 32..126 in a 16x6 grid of 10x14 cells, 11 rows above the baseline.
   const FONT_W = 10, FONT_H = 14, FONT_BASE = 11;
   const font = new Image();
-  font.src = "font.png?v=9fe31ca-1795946962";
+  font.src = "font.png?v=c341ae3-1795950149";
   const fontAdvance = [];
   const fontTinted = new Map();
   font.onload = () => {
@@ -258,8 +258,8 @@
   };
   requestAnimationFrame(pollPad);
 
-  // 9fe31ca-1795946962 is stamped by tools/build.sh so a new build is never mixed with cached old files.
-  odin.runWasm("game.wasm?v=9fe31ca-1795946962", null, {
+  // c341ae3-1795950149 is stamped by tools/build.sh so a new build is never mixed with cached old files.
+  odin.runWasm("game.wasm?v=c341ae3-1795950149", null, {
     canvas: {
       fill_rect: (x, y, w, h, rgb, alpha) => {
         ctx.globalAlpha = alpha; ctx.fillStyle = css(rgb); ctx.fillRect(x, y, w, h); ctx.globalAlpha = 1;
@@ -278,7 +278,8 @@
       store_save: (ptr, len) => store.set(SAVE_KEY, toHex(memory.loadBytes(ptr, len))),
       toggle_mute: () => flipMute(),
       clear_save: () => { try { localStorage.removeItem(SAVE_KEY); } catch (e) {} },
-      store_best: (score) => store.set(BEST_KEY, String(score)),
+      // Each voyage length keeps its own best; normal keeps the key it always had.
+      store_best: (length, score) => store.set(BEST_KEY + ['', '-short', '-long', '-marathon'][length], String(score)),
     },
   }, memory).then(() => {
     // QA: ?seed=N builds a repeatable world and leaves the real save alone.
@@ -301,9 +302,11 @@
       memory.loadBytes(ex().save_buffer(), n).set(bytes.subarray(0, n));
       saveLen = bytes.length;
     }
-    const bestText = store.get(BEST_KEY);
-    const best = bestText !== null && /^\d{1,9}$/.test(bestText) ? parseInt(bestText, 10) : -1;
-    ex().boot(hi | 0, lo | 0, seed !== null, muted, saveLen, best);
+    const bestOf = (suffix) => {
+      const t = store.get(BEST_KEY + suffix);
+      return t !== null && /^\d{1,9}$/.test(t) ? parseInt(t, 10) : -1;
+    };
+    ex().boot(hi | 0, lo | 0, seed !== null, muted, saveLen, bestOf(''), bestOf('-short'), bestOf('-long'), bestOf('-marathon'));
   });
 </script>
 </body>

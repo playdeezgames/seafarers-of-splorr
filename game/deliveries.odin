@@ -28,6 +28,7 @@ OFFERS_MAX :: 3
 DEADLINE_FACTOR :: 2 // turns allowed per league, as in the C++ game
 VENDOR_LOT :: 5 // rations a lot at the street vendor
 VENDOR_STOCK :: 10 // lots the vendor has each visit
+PORT_REFRESH :: 20 // turns away before a port has new business (the QA pass, November 29, 2026)
 REWARD_MAX :: 60_000
 
 // Classic built its job text from word lists (kept in its database, never committed); these are new lists in the same
@@ -176,7 +177,9 @@ vendor_price :: proc(g: ^Game, i: int) -> int {
 vendor_lots :: proc(g: ^Game) -> int {
 	i := g.docked
 	if i == NO_ISLAND || .Street_Vendor not_in g.districts[i] {return 0}
-	return max(0, min(g.vendor_stock, g.money / vendor_price(g, i), (RATIONS_MAX - g.rations) / VENDOR_LOT))
+	n := max(0, min(g.vendor_stock, g.money / vendor_price(g, i), (RATIONS_MAX - g.rations) / VENDOR_LOT))
+	for n > 0 && !ration_room(g, n * VENDOR_LOT) {n -= 1} // rations take hold space
+	return n
 }
 
 buy_from_vendor :: proc(g: ^Game, lots: int) -> (count, cost: int) {
@@ -184,7 +187,7 @@ buy_from_vendor :: proc(g: ^Game, lots: int) -> (count, cost: int) {
 	if i == NO_ISLAND || .Street_Vendor not_in g.districts[i] {return}
 	for count < lots && g.vendor_stock > 0 {
 		p := vendor_price(g, i)
-		if p > g.money || g.rations + VENDOR_LOT > RATIONS_MAX {break}
+		if p > g.money || g.rations + VENDOR_LOT > RATIONS_MAX || !ration_room(g, VENDOR_LOT) {break}
 		g.money -= p
 		g.rations += VENDOR_LOT
 		g.vendor_stock -= 1

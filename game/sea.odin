@@ -9,6 +9,11 @@ package game
 // Pirates who beat your crew (your fighters fall below 60% of their health at the start) take half your money and
 // cargo and leave. A monster's blows fall on the hull. The voyage ends only if the ship sinks or the captain falls.
 
+MER_PEARLS_MIN :: 3 // merfolk carry 3 to 8 pearls
+MER_PEARLS_SPREAD :: 6
+MER_CORAL_MIN :: 2 // and 2 to 6 coral
+MER_CORAL_SPREAD :: 5
+MER_WANTS :: 10 // and buy at most ten of your goods
 ENCOUNTER_CHANCE :: 2 // percent a turn under way: about one every fifty turns
 BEATEN_PERCENT :: 60
 
@@ -56,6 +61,9 @@ Encounter :: struct {
 	parleyed: bool, // merfolk: the parley is spent (and Bargain applied if it went well)
 	friendly: bool, // merfolk: the parley went well
 	hostile:  bool, // merfolk: fighting
+	pearls:   int, // merfolk: what they have to sell (the QA pass, November 29, 2026: a windfall, not a trade route)
+	coral:    int,
+	wants:    int, // merfolk: how many of your goods they will still buy
 }
 
 is_sea_good :: proc(good: Good) -> bool {return good >= .Whale_Oil}
@@ -88,6 +96,11 @@ begin_encounter :: proc(g: ^Game, kind: Foe_Kind) {
 		hp       = hp,
 		hp_max   = hp,
 		strength = fighting_strength(g),
+	}
+	if kind == .Merfolk {
+		g.foe.pearls = MER_PEARLS_MIN + rng_below(&g.rng, MER_PEARLS_SPREAD)
+		g.foe.coral = MER_CORAL_MIN + rng_below(&g.rng, MER_CORAL_SPREAD)
+		g.foe.wants = MER_WANTS
 	}
 	g.sub = .Encounter
 	g.cursor = 0
@@ -298,28 +311,55 @@ attack_merfolk :: proc(g: ^Game) {
 	regard(g, nearest_island(g), REGARD_MERFOLK)
 }
 
-// What the merfolk would pay for every land good aboard.
-merfolk_offer :: proc(g: ^Game) -> int {
-	v := 0
-	for good in Good {
-		if !is_sea_good(good) {v += g.cargo[good] * merfolk_pays(g, good)}
+// What the merfolk would take of your land goods: up to g.foe.wants, the dearest to them first. Returns the money
+// and how many of each.
+merfolk_deal :: proc(g: ^Game) -> (v: int, take: [Good]int) {
+	left := g.foe.wants
+	for left > 0 {
+		pick, best_p := Good.Flour, -1
+		for good in Good {
+			if is_sea_good(good) || g.cargo[good] - take[good] <= 0 {continue}
+			if p := merfolk_pays(g, good); p > best_p {pick, best_p = good, p}
+		}
+		if best_p < 0 {break}
+		k := min(left, g.cargo[pick] - take[pick])
+		take[pick] += k
+		v += k * best_p
+		left -= k
 	}
+	return
+}
+
+merfolk_offer :: proc(g: ^Game) -> int {
+	v, _ := merfolk_deal(g)
 	return v
+}
+
+merfolk_stock :: proc(g: ^Game, good: Good) -> int {
+	#partial switch good {
+	case .Pearls: return g.foe.pearls
+	case .Coral: return g.foe.coral
+	}
+	return 0
 }
 
 merfolk_buy :: proc(g: ^Game, good: Good) -> bool {
 	p := merfolk_sells(g, good)
-	if p > g.money || hold_used(g) + GOODS[good].tons > hold_tons(g) || g.cargo[good] >= CARGO_MAX {return false}
+	if merfolk_stock(g, good) <= 0 || p > g.money || hold_used(g) + GOODS[good].tons > hold_tons(g) || g.cargo[good] >= CARGO_MAX {return false}
 	g.money -= p
 	g.cargo[good] += 1
+	if good == .Pearls {g.foe.pearls -= 1} else {g.foe.coral -= 1}
 	return true
 }
 
 merfolk_sell_all :: proc(g: ^Game) -> int {
-	v := merfolk_offer(g)
+	v, take := merfolk_deal(g)
+	n := 0
 	for good in Good {
-		if !is_sea_good(good) {g.cargo[good] = 0}
+		g.cargo[good] -= take[good]
+		n += take[good]
 	}
+	g.foe.wants -= n
 	g.money = min(g.money + v, MONEY_MAX)
 	return v
 }

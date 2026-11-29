@@ -187,7 +187,7 @@ ration_lots :: proc(g: ^Game, n: int) -> int {
 	k := 0
 	for k < n {
 		p := ration_price_at(g, &m)
-		if p > money || rations + RATION_LOT > RATIONS_MAX {break}
+		if p > money || rations + RATION_LOT > RATIONS_MAX || hold_used(g) - ration_tons(g.rations) + ration_tons(rations + RATION_LOT) > hold_tons(g) {break}
 		money -= p
 		rations += RATION_LOT
 		k += 1
@@ -210,7 +210,7 @@ base_value :: proc(good: Good) -> int {
 }
 
 hold_used :: proc(g: ^Game) -> int {
-	t := 0
+	t := ration_tons(g.rations)
 	for good in Good {t += g.cargo[good] * GOODS[good].tons}
 	return t
 }
@@ -239,7 +239,7 @@ buy :: proc(g: ^Game, good: Good, n: int) -> (count, cost: int) {
 		count += 1
 		nudge(&g.markets[i].supply, GOODS[good].recipe, -1)
 	}
-	traded(g, i, cost)
+	if count > 0 {g.bought_at[good] = i}
 	return
 }
 
@@ -256,7 +256,8 @@ sell :: proc(g: ^Game, good: Good, n: int) -> (count, takings: int) {
 		count += 1
 		nudge(&g.markets[i].supply, GOODS[good].recipe, 1)
 	}
-	traded(g, i, takings)
+	// Regard comes from sales only, and not from selling back where you bought (the QA pass, November 29, 2026).
+	if g.bought_at[good] != i {traded(g, i, takings)}
 	return
 }
 
@@ -266,7 +267,7 @@ buy_rations :: proc(g: ^Game, lots: int) -> (count, cost: int) {
 	if i == NO_ISLAND {return}
 	for count < lots {
 		p := ration_price(g, i)
-		if p > g.money || g.rations + RATION_LOT > RATIONS_MAX {break}
+		if p > g.money || g.rations + RATION_LOT > RATIONS_MAX || !ration_room(g, RATION_LOT) {break}
 		g.money -= p
 		g.rations += RATION_LOT
 		cost += p
@@ -274,6 +275,20 @@ buy_rations :: proc(g: ^Game, lots: int) -> (count, cost: int) {
 		nudge(&g.markets[i].supply, #partial [Commodity]int{.Grain = 1}, -1)
 	}
 	return
+}
+
+// True when n more rations fit in the hold.
+ration_room :: proc(g: ^Game, n: int) -> bool {
+	return hold_used(g) - ration_tons(g.rations) + ration_tons(g.rations + n) <= hold_tons(g)
+}
+
+// Stow up to n rations, as many as the hold has room for. Returns how many.
+stow_rations :: proc(g: ^Game, n: int) -> int {
+	k := n
+	for k > 0 && !ration_room(g, k) {k -= 1}
+	k = min(k, RATIONS_MAX - g.rations)
+	g.rations += k
+	return k
 }
 
 // Every market eases back towards its usual level, a step a turn.

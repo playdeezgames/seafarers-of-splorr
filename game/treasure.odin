@@ -13,6 +13,10 @@ import "core:math"
 // sea monster that must be beaten before anyone goes down. Each dive takes DIVE_TURNS turns; the diver (the crew member
 // with the best Spot, or the captain sailing alone) succeeds on a roll that Spot helps. A failed dive may drown the
 // diver, and every dive may damage the bell, which a shipyard mends.
+//
+// Relics (the user's addition after the QA pass, November 29, 2026): each wreck also holds a relic sacred to one of the
+// demigods. Raised with the treasure, it takes no hold space; returned at any temple of its demigod, it wins
+// RELIC_FAVOUR favour and RELIC_REGARD regard at every island with one of their temples.
 
 WRECKS :: 3
 PIECES :: 3
@@ -35,6 +39,13 @@ BELL_MEND :: 150
 BELL_WEAR :: 20 // percent a dive damages the bell
 CHEST_MIN :: 500
 CHEST_SPREAD :: 501 // 500 to 1,000
+RELIC_FAVOUR :: 200
+RELIC_REGARD :: 25
+
+RELIC_NAMES := [Demigod][WRECKS]string {
+	.Ula    = {"the Golden Sickle", "the Sheaf of Plenty", "the Granary Seal"},
+	.Tamaro = {"the Hourglass of Years", "the Ageless Mask", "the Ring of Seasons"},
+}
 
 Bell :: enum u8 {
 	None,
@@ -49,6 +60,7 @@ Wreck :: struct {
 	chest:   int,
 	pearls:  int,
 	coral:   int,
+	relic:   Demigod, // whose relic lies in it
 }
 
 // Saved: what you have of each wreck.
@@ -56,6 +68,7 @@ Wreck_State :: struct {
 	pieces:   bit_set[0 ..< PIECES; u8],
 	salvaged: bool,
 	beaten:   bool, // its guardian is beaten
+	relic:    bool, // its relic is aboard, raised and not yet returned
 }
 
 // The dark alley's map seller, made when you dock.
@@ -84,6 +97,7 @@ generate_wrecks :: proc(g: ^Game) {
 			chest   = CHEST_MIN + rng_below(&r, CHEST_SPREAD),
 			pearls  = 2 + rng_below(&r, 4),
 			coral   = 2 + rng_below(&r, 4),
+			relic   = Demigod(rng_below(&r, len(Demigod))),
 		}
 	}
 }
@@ -225,6 +239,7 @@ Dive_Result :: enum u8 {
 
 Dive_Report :: struct {
 	result: Dive_Result,
+	wreck:  int,
 	who:    u32, // the diver's name seed (0 for the captain)
 	chest:  int,
 	pearls: int, // stowed: what did not fit is lost
@@ -236,6 +251,7 @@ Dive_Report :: struct {
 dive :: proc(g: ^Game) -> (rep: Dive_Report) {
 	w, ok := wreck_here(g)
 	if !ok || g.bell != .Sound || g.foe.kind != .None {return}
+	rep.wreck = w
 	st := &g.wreck_state[w]
 	if g.wrecks[w].guarded && !st.beaten {
 		begin_encounter(g, .Monster)
@@ -258,6 +274,7 @@ dive :: proc(g: ^Game) -> (rep: Dive_Report) {
 	if rep.worn {g.bell = .Damaged}
 	if 1 + rng_below(&g.rng, 100) <= chance {
 		st.salvaged = true
+		st.relic = true
 		wr := g.wrecks[w]
 		g.money = min(g.money + wr.chest, MONEY_MAX)
 		rep.result = .Treasure
@@ -278,6 +295,31 @@ dive :: proc(g: ^Game) -> (rep: Dive_Report) {
 		remove_member(g, k)
 	}
 	return
+}
+
+relic_name :: proc(g: ^Game, w: int) -> string {return RELIC_NAMES[g.wrecks[w].relic][w]}
+
+// A relic aboard that the docked island's temple would take, if any.
+relic_for_temple :: proc(g: ^Game) -> (w: int, ok: bool) {
+	d, here := temple_here(g)
+	if !here {return}
+	for k in 0 ..< WRECKS {
+		if g.wreck_state[k].relic && g.wrecks[k].relic == d {return k, true}
+	}
+	return
+}
+
+// Return relic w at the docked temple: favour, and regard at every island with a temple of its demigod.
+return_relic :: proc(g: ^Game, w: int) -> bool {
+	d, here := temple_here(g)
+	if !here || w < 0 || w >= WRECKS || !g.wreck_state[w].relic || g.wrecks[w].relic != d {return false}
+	g.wreck_state[w].relic = false
+	favour(g, d, RELIC_FAVOUR)
+	for i in 0 ..< g.n_islands {
+		if g.has_temple[i] && g.temple[i] == d {regard(g, i, RELIC_REGARD)}
+	}
+	note(g, .Relic, g.docked, w)
+	return true
 }
 
 // A guardian beaten: its wreck is open to divers. Called when a fight is won.

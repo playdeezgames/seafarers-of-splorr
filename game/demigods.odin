@@ -4,14 +4,15 @@ package game
 // "add ageing", November 28, 2026).
 //
 // Two demigods each keep temples on a few islands. Offerings there, of money or of the goods the demigod likes, build
-// favour with them. Favour buys a blessing for a long stretch, or lifts that demigod's curse. A demigod who has
-// favoured you and is then let fall to nothing sends a curse, and so may a crew member's desertion. Bad street food
-// poisons. The plights:
+// favour with them. Favour buys a blessing for a long stretch, or lifts that demigod's curse. A crew member's desertion
+// may bring a curse. (Letting favour fade to nothing once cursed you too; the QA pass of November 29, 2026 dropped
+// that, since it made ignoring the temples the safe choice.) Returning a relic raised from a wreck (Phase 11) wins a
+// demigod's favour and the regard of their temples' islands. Bad street food poisons. The plights:
 //   Ula of the harvest:  blesses with hunger immunity; curses with double hunger; lifts food poisoning too.
 //   Tamaro of years:     blesses with ageing immunity; curses with double ageing.
 //
-// The captain ages a year every YEAR_TURNS turns (twice as fast cursed, not at all blessed). From AGE_DECLINE, each
-// birthday costs two points of every skill and lowers the most health the captain can recover to.
+// The captain starts at AGE_START (every captain alike since the QA pass) and ages a year every YEAR_TURNS turns
+// (twice as fast cursed, not at all blessed). From AGE_DECLINE, each birthday costs two points of every skill and lowers the most health the captain can recover to.
 
 Demigod :: enum u8 {
 	Ula,
@@ -68,7 +69,7 @@ LIFTS := [Demigod]bit_set[Plight] {
 
 TEMPLES_EACH :: 3
 FAVOUR_MAX :: 500
-FAVOURED :: 100 // favour that marks you as one of theirs: let it fall to nothing and they curse you
+FAVOURED :: 100 // favour that marks you as one of theirs (it once meant a curse if let fall to nothing)
 FAVOUR_FADE :: 20 // turns a point of favour lasts
 OFFERING_RATE :: 5 // money for a point of favour (liked goods at base value count double)
 BLESSING_COST :: 100
@@ -80,8 +81,7 @@ POISON_CHANCE :: 10 // percent a street-food purchase poisons
 PLIGHT_MAX :: 2000
 
 YEAR_TURNS :: 12 * MONTH_TURNS
-AGE_START_MIN :: 35
-AGE_START_SPREAD :: 16 // 35 to 50 at the start
+AGE_START :: 40
 AGE_DECLINE :: 50
 AGE_SKILL_LOSS :: 2
 AGE_HEALTH_LOSS :: 5 // the most health the captain recovers to drops this much a year past AGE_DECLINE - 1
@@ -102,11 +102,8 @@ generate_temples :: proc(g: ^Game) {
 	}
 }
 
-// The captain's age at the start of a voyage, from the world seed.
-start_age :: proc(g: ^Game) {
-	r := rng_make(g.seed ~ 0xA6_E0_0D_A1)
-	g.age_days = (AGE_START_MIN + rng_below(&r, AGE_START_SPREAD)) * YEAR_TURNS
-}
+// The captain's age at the start of a voyage.
+start_age :: proc(g: ^Game) {g.age_days = AGE_START * YEAR_TURNS}
 
 age_years :: proc(g: ^Game) -> int {return g.age_days / YEAR_TURNS}
 
@@ -142,16 +139,9 @@ plight_turn :: proc(g: ^Game) {
 			if g.plight[p] == 0 {logf(g, p in BLESSINGS ? "The blessing (%s) ends." : "The %s passes.", PLIGHT_NAMES[p])}
 		}
 	}
-	// Favour fades; a demigod who favoured you and is let fall to nothing sends a curse.
+	// Favour fades.
 	if g.turn % FAVOUR_FADE == 0 {
-		for d in Demigod {
-			if g.favour[d] > 0 {g.favour[d] -= 1}
-			if g.favour[d] == 0 && d in g.favoured {
-				g.favoured -= {d}
-				afflict(g, CURSE[d], CURSE_TURNS)
-				logf(g, "%s feels neglected: %s!", DEMIGOD_SHORT[d], PLIGHT_NAMES[CURSE[d]])
-			}
-		}
+		for d in Demigod {if g.favour[d] > 0 {g.favour[d] -= 1}}
 	}
 }
 

@@ -1,15 +1,16 @@
 package game
 
-// Businesses (Phase 10; the user chose "buy, then collect", November 28, 2026). About half the islands have a business
-// for sale, making one of the goods that island trades. It costs BUSINESS_PRICE_MONTHS times a month's output at base
-// value, fills a stockpile (at most BUSINESS_HOLD_MONTHS of output) and you collect it into the hold when you dock.
-// Owning one raises the island's regard, and it counts toward your score at half its price. You may sell it back for
-// half. Which islands, and what they make, come from the world seed.
+// Businesses (Phase 10; the user chose "buy, then collect", November 28, 2026; changed after the QA pass, November 29,
+// 2026, to "output feeds the market"). About half the islands have a business for sale, making one of the goods that
+// island trades. It costs BUSINESS_PRICE_MONTHS times a month's output at base value. Each month its output is sold
+// into its own island's market, a unit at a time as the month goes, and the takings come straight to you: a flooded
+// market pays less, and makes that good cheaper to buy there. Owning one raises the island's regard; it counts toward
+// your score at its resale value, half its price, and you may sell it back for that. Which islands, and what they
+// make, come from the world seed.
 
 BUSINESS_CHANCE :: 50
 BUSINESS_MONTH_VALUE :: 100 // a month's output at base value, roughly
-BUSINESS_PRICE_MONTHS :: 15
-BUSINESS_HOLD_MONTHS :: 3
+BUSINESS_PRICE_MONTHS :: 25 // was 15: a business bought late no longer pays for itself
 
 BUSINESS_NAMES := [Good]string {
 	.Flour      = "a mill",
@@ -56,17 +57,34 @@ business_price :: proc(g: ^Game, i: int) -> int {
 	return BUSINESS_PRICE_MONTHS * business_output(good) * base_value(good)
 }
 
-business_hold :: proc(g: ^Game, i: int) -> int {return BUSINESS_HOLD_MONTHS * business_output(g.business_good[i])}
-
-// Each owned business adds its month's output over a month, up to its stockpile's limit. Called from tick.
+// Each owned business sells its month's output into its island's market over the month, paying you the takings.
+// Called from tick.
 run_businesses :: proc(g: ^Game) {
 	for i in 0 ..< g.n_islands {
 		if !g.owned[i] {continue}
+		good := g.business_good[i]
 		// Spread a month's output evenly: a unit whenever turn × output ÷ month ticks over.
-		out := business_output(g.business_good[i])
+		out := business_output(good)
 		made := g.turn * out / MONTH_TURNS - (g.turn - 1) * out / MONTH_TURNS
-		g.stockpile[i] = min(g.stockpile[i] + made, business_hold(g, i))
+		for _ in 0 ..< made {
+			p := take_price(g, i, good)
+			g.money = min(g.money + p, MONEY_MAX)
+			g.business_paid[i] += p
+			nudge(&g.markets[i].supply, GOODS[good].recipe, 1)
+		}
 	}
+}
+
+// What a business would fetch for a month's output at its island's prices now.
+business_month :: proc(g: ^Game, i: int) -> int {
+	good := g.business_good[i]
+	m := g.markets[i]
+	v := 0
+	for _ in 0 ..< business_output(good) {
+		nudge(&m.supply, GOODS[good].recipe, 1)
+		v += max(1, market_price(g, &m, good) * (100 - DISCOUNT) / 100)
+	}
+	return v
 }
 
 buy_business :: proc(g: ^Game) -> bool {
@@ -74,7 +92,7 @@ buy_business :: proc(g: ^Game) -> bool {
 	if i == NO_ISLAND || !g.has_business[i] || g.owned[i] || business_price(g, i) > g.money {return false}
 	g.money -= business_price(g, i)
 	g.owned[i] = true
-	g.stockpile[i] = 0
+	g.business_paid[i] = 0
 	regard(g, i, REGARD_BUSINESS)
 	return true
 }
@@ -84,21 +102,11 @@ sell_business :: proc(g: ^Game) -> int {
 	if i == NO_ISLAND || !g.owned[i] {return 0}
 	v := business_price(g, i) / 2
 	g.owned[i] = false
-	g.stockpile[i] = 0
 	g.money = min(g.money + v, MONEY_MAX)
 	return v
 }
 
-// Collect the docked island's stockpile into the hold, as much as fits. Returns how many.
-collect :: proc(g: ^Game) -> int {
-	i := g.docked
-	if i == NO_ISLAND || !g.owned[i] || g.stockpile[i] == 0 {return 0}
-	n := stow(g, g.business_good[i], g.stockpile[i])
-	g.stockpile[i] -= n
-	return n
-}
-
-// What your businesses add to your score: half their price.
+// What your businesses add to your score: their resale value, half their price.
 business_worth :: proc(g: ^Game) -> int {
 	v := 0
 	for i in 0 ..< g.n_islands {if g.owned[i] {v += business_price(g, i) / 2}}

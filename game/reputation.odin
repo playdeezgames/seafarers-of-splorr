@@ -2,7 +2,8 @@ package game
 
 // Island reputation (Phase 10; the user chose "earned by dealings", November 28, 2026). Each island regards you from
 // -100 to +100. Trading there, delivering to it on time, offerings at its temple and owning its business raise it;
-// late or abandoned deliveries, crew deserting there and attacking merfolk near it lower it. Every 25 points is a
+// (since the QA pass of November 29, 2026, trading counts sales only, and not a good sold back where it was last
+// bought); late or abandoned deliveries, crew deserting there and attacking merfolk near it lower it. Every 25 points is a
 // step: prices move 2% your way a step (never so far that buying and selling back pays), good regard raises delivery
 // rewards and bad regard thins the offers. It drifts a point back toward 0 every REGARD_DRIFT turns.
 

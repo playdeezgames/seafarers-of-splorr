@@ -30,7 +30,7 @@ foreign canvas {
 	// Removes the stored voyage (it ended).
 	clear_save :: proc() ---
 	// The best retirement score kept in localStorage.
-	store_best :: proc(score: i32) ---
+	store_best :: proc(length, score: i32) ---
 }
 
 WHITE :: 0xf4ecd8
@@ -81,12 +81,15 @@ save_size :: proc "c" () -> i32 {
 // Called once by the page after the wasm is running. seed_hi and seed_lo make the world seed; seeded is true for
 // ?seed=N. save_len is the number of bytes the page wrote into save_buffer (0 when there is no save).
 @(export)
-boot :: proc "c" (seed_hi, seed_lo: i32, seeded, muted: bool, save_len: i32, best: i32) {
+boot :: proc "c" (seed_hi, seed_lo: i32, seeded, muted: bool, save_len: i32, best, best_short, best_long, best_marathon: i32) {
 	context = ctx
 	hi := u64(u32(seed_hi))
 	lo := u64(u32(seed_lo))
 	state.muted = muted
-	if best >= 0 {state.best, state.has_best = int(best), true}
+	bests := [game.Voyage_Length]i32{.Normal = best, .Short = best_short, .Long = best_long, .Marathon = best_marathon}
+	for l in game.Voyage_Length {
+		if bests[l] >= 0 {state.bests[l], state.has_bests[l] = int(bests[l]), true}
+	}
 	game.title(&state, hi << 32 | lo)
 	qa = seeded
 	if !qa && save_len > 0 {
@@ -154,7 +157,7 @@ step :: proc(dt: f64, c: runtime.Context) -> bool {
 		g.want_save = false
 	}
 	if g.want_best {
-		if !qa {store_best(i32(g.best))}
+		if !qa {store_best(i32(g.length), i32(g.best))}
 		g.want_best = false
 	}
 	for i in 0 ..< g.n_sounds {play_sound(i32(g.sounds[i]))}
@@ -437,7 +440,7 @@ draw_cargo :: proc(g: ^game.Game, y0: f32) {
 		draw_text(8, y, "The hold is empty.", WHITE, 1, false)
 	}
 	y = min(y, game.LOGICAL_H - 2 * f32(game.LINE)) + f32(game.LINE)
-	draw_text(8, y, fmt.bprintf(buf[:], "Rations %d", g.rations), DIM, 1, false)
+	draw_text(8, y, fmt.bprintf(buf[:], "Rations %d (%d t)", g.rations, game.ration_tons(g.rations)), DIM, 1, false)
 	if total > 0 {draw_text(104, y, fmt.bprintf(buf[:], "Worth %d at base", total), DIM, 1, false)}
 	// Treasure maps (Phase 11): pieces held of each wreck's.
 	n := 0
@@ -450,6 +453,13 @@ draw_cargo :: proc(g: ^game.Game, y0: f32) {
 			at += len(st.salvaged ? fmt.bprintf(buf[at:], " raised") : fmt.bprintf(buf[at:], " %d/%d", card(st.pieces), game.PIECES))
 		}
 		draw_text(300, y, string(buf[:at]), GOLD, 1, false)
+	}
+	// Relics aboard, above the last line.
+	ry := y - f32(game.LINE)
+	for w in 0 ..< game.WRECKS {
+		if !g.wreck_state[w].relic {continue}
+		draw_text(300, ry, fmt.bprintf(buf[:], "Relic: %s", game.relic_name(g, w)), GOLD, 1, false)
+		ry -= f32(game.LINE)
 	}
 }
 
@@ -588,6 +598,10 @@ draw_hud :: proc(g: ^game.Game) {
 	if g.docked != game.NO_ISLAND {
 		b := game.beach_here(g)
 		draw_text(330, y - 4, fmt.bprintf(buf[:], "Beach %s", game.BEACH_NAMES[b]), b == .None ? DIM : WHITE, 1, false)
+	} else {
+		// The fishing where you are (the QA pass): the crew can tell, though the grounds are on no chart.
+		w := game.waters_here(g)
+		draw_text(330, y - 4, fmt.bprintf(buf[:], "Fishing %s", game.WATERS_NAMES[w]), w == .Good ? GOLD : (w == .Fair ? WHITE : DIM), 1, false)
 	}
 }
 
@@ -827,7 +841,7 @@ draw_start :: proc(g: ^game.Game) {
 		draw_text(X + 8, Y + 16, "A captain of your own", GOLD, 1, false)
 		draw_text(X + 8, Y + 30, fmt.bprintf(buf[:], "%d points left, %d a pick", game.points_left(g), game.SKILL_STEP), DIM, 1, false)
 		draw_skills(skills, X + 8, Y + 54)
-		draw_text(X + 8, Y + 186, "Plus three crew to start.", DIM, 1, false)
+		draw_text(X + 8, Y + 186, "You sail alone; hire crew in port.", DIM, 1, false)
 		return
 	}
 	m := game.menu(g)
@@ -839,10 +853,14 @@ draw_start :: proc(g: ^game.Game) {
 		draw_text(X + 8, Y + 16, game.PROFESSION_NAMES[p], GOLD, 1, false)
 		draw_text(X + 8, Y + 30, BLURB[item.arg], DIM, 1, false)
 		draw_skills(game.profession_skills(p), X + 8, Y + 54)
-		draw_text(X + 8, Y + 186, "Plus three crew to start.", DIM, 1, false)
+		draw_text(X + 8, Y + 186, "You sail alone; hire crew in port.", DIM, 1, false)
 	} else if item.cmd == .Begin {
 		draw_text(X + 8, Y + 16, "Quick start", GOLD, 1, false)
-		draw_text_wrapped(X + 8, Y + 34, W - 16, "A captain of a profession chosen for you, and three crew. Hire more in any port with a tavern; pay them when you dock.", WHITE)
+		draw_text_wrapped(X + 8, Y + 34, W - 16, "A captain of a profession chosen for you, sailing alone. Hire crew in any port with a tavern; pay them when you dock.", WHITE)
+	} else if item.cmd == .Length {
+		draw_text(X + 8, Y + 16, "How long a voyage", GOLD, 1, false)
+		draw_text_wrapped(X + 8, Y + 34, W - 16, "Short 1,000 turns, normal 2,500, long 5,000 or a marathon of 10,000. You retire at the end; each length keeps its own best. Enter to change.", WHITE)
+		if g.has_best {draw_text(X + 8, Y + 186, fmt.bprintf(buf[:], "Best %s voyage: %d", game.LENGTH_NAMES[g.length], g.best), DIM, 1, false)}
 	} else if item.cmd == .Open {
 		draw_text(X + 8, Y + 16, "Custom", GOLD, 1, false)
 		draw_text_wrapped(X + 8, Y + 34, W - 16, "Spend 120 points across the eight skills yourself.", WHITE)
@@ -963,9 +981,9 @@ draw_panel :: proc(g: ^game.Game) {
 			draw_text(tx, 14, g.owned[i] ? "Your business" : "A business for sale", GOLD, 1, false)
 			draw_text(tx, 28, fmt.bprintf(buf[:], "%s: %d %s a month", game.BUSINESS_NAMES[good], game.business_output(good), game.GOODS[good].name), WHITE, 1, false)
 			if g.owned[i] {
-				draw_text(tx, 42, fmt.bprintf(buf[:], "Stockpile %d of %d", g.stockpile[i], game.business_hold(g, i)), DIM, 1, false)
+				draw_text(tx, 42, fmt.bprintf(buf[:], "Paid you %d; %d a month now", g.business_paid[i], game.business_month(g, i)), DIM, 1, false)
 			} else {
-				draw_text(tx, 42, fmt.bprintf(buf[:], "Price %d; money %d", game.business_price(g, i), g.money), DIM, 1, false)
+				draw_text(tx, 42, fmt.bprintf(buf[:], "Price %d; %d a month now", game.business_price(g, i), game.business_month(g, i)), DIM, 1, false)
 			}
 		case .Temple:
 			d, _ := game.temple_here(g)
@@ -992,7 +1010,7 @@ draw_panel :: proc(g: ^game.Game) {
 			}
 			break
 		}
-		draw_text(tx, 14, fmt.bprintf(buf[:], "Turn %d of %d", g.turn, game.TURN_LIMIT), WHITE, 1, false)
+		draw_text(tx, 14, fmt.bprintf(buf[:], "Turn %d of %d", g.turn, game.turn_limit(g)), WHITE, 1, false)
 		if g.docked != game.NO_ISLAND {
 			i := g.docked
 			draw_text(tx, 28, fmt.bprintf(buf[:], "Docked at %s", game.island_name(g, i)), GOLD, 1, false)
@@ -1014,7 +1032,7 @@ draw_panel :: proc(g: ^game.Game) {
 			draw_text(tx, 42, fmt.bprintf(buf[:], "Hull %d/%d", g.hull, game.hull_max(g)), g.hull * 2 < game.hull_max(g) ? RED : DIM, 1, false)
 			break
 		}
-		draw_text(tx, 14, fmt.bprintf(buf[:], "Turn %d of %d", g.turn, game.TURN_LIMIT), WHITE, 1, false)
+		draw_text(tx, 14, fmt.bprintf(buf[:], "Turn %d of %d", g.turn, game.turn_limit(g)), WHITE, 1, false)
 		if g.sub == .Cargo {
 			draw_text(tx, 28, "The cargo", GOLD, 1, false)
 			draw_text(tx, 42, fmt.bprintf(buf[:], "Money %d", g.money), DIM, 1, false)

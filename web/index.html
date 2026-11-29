@@ -278,7 +278,8 @@
       store_save: (ptr, len) => store.set(SAVE_KEY, toHex(memory.loadBytes(ptr, len))),
       toggle_mute: () => flipMute(),
       clear_save: () => { try { localStorage.removeItem(SAVE_KEY); } catch (e) {} },
-      store_best: (score) => store.set(BEST_KEY, String(score)),
+      // Each voyage length keeps its own best; normal keeps the key it always had.
+      store_best: (length, score) => store.set(BEST_KEY + ['', '-short', '-long', '-marathon'][length], String(score)),
     },
   }, memory).then(() => {
     // QA: ?seed=N builds a repeatable world and leaves the real save alone.
@@ -301,9 +302,11 @@
       memory.loadBytes(ex().save_buffer(), n).set(bytes.subarray(0, n));
       saveLen = bytes.length;
     }
-    const bestText = store.get(BEST_KEY);
-    const best = bestText !== null && /^\d{1,9}$/.test(bestText) ? parseInt(bestText, 10) : -1;
-    ex().boot(hi | 0, lo | 0, seed !== null, muted, saveLen, best);
+    const bestOf = (suffix) => {
+      const t = store.get(BEST_KEY + suffix);
+      return t !== null && /^\d{1,9}$/.test(t) ? parseInt(t, 10) : -1;
+    };
+    ex().boot(hi | 0, lo | 0, seed !== null, muted, saveLen, bestOf(''), bestOf('-short'), bestOf('-long'), bestOf('-marathon'));
   });
 </script>
 </body>
