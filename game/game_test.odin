@@ -699,6 +699,7 @@ prices_follow_supply_and_demand :: proc(t: ^testing.T) {
 @(test)
 no_round_trip_profit :: proc(t: ^testing.T) {
 	LEVELS :: [?]int{MARKET_MIN, 300, 600, 1000, 2000, 3500, MARKET_MAX}
+	for name in ([3]int{-REGARD_MAX, 0, REGARD_MAX}) {
 	for sup in LEVELS {
 		for dem in LEVELS {
 			for good in Good.Flour ..= Good.Pepper {
@@ -710,13 +711,15 @@ no_round_trip_profit :: proc(t: ^testing.T) {
 				g.n_crew = 2
 				for sk in Skill {g.crew[1].skills[sk] = 100}
 				for c in Commodity {g.markets[0].supply[c], g.markets[0].demand[c] = sup, dem}
+				g.regard[0] = name // even the best regard never makes a round trip pay
 				g.money = 1_000_000
 				bought, _ := buy(g, good, 1000)
 				sold, _ := sell(g, good, bought)
 				testing.expect(t, bought > 0 && sold == bought)
-				testing.expectf(t, g.money <= 1_000_000, "%v at supply %d demand %d: %d", good, sup, dem, g.money - 1_000_000)
+				testing.expectf(t, g.money <= 1_000_000, "%v at supply %d demand %d regard %d: %d", good, sup, dem, name, g.money - 1_000_000)
 			}
 		}
+	}
 	}
 }
 
@@ -911,6 +914,7 @@ docked_menu_shows_the_districts :: proc(t: ^testing.T) {
 	g := new(Game)
 	defer free(g)
 	busy_port(g)
+	g.has_business[0] = false
 	m := menu(g)
 	testing.expect_value(t, m.n, 9) // cast off, market, deliveries, vendor, alley, ship, crew, cargo, title
 	testing.expect_value(t, m.items[2].arg, int(Sub.Deliveries))
@@ -2869,4 +2873,233 @@ a_guard_takes_half :: proc(t: ^testing.T) {
 	testing.expect_value(t, guarded(g, 1, 9), 9)
 	g.battle = {}
 	testing.expect_value(t, guarded(g, 0, 9), 9)
+}
+
+// Island reputation (Phase 10).
+@(test)
+reputation_is_earned_by_dealings :: proc(t: ^testing.T) {
+	g := new(Game)
+	defer free(g)
+	trading_post(g)
+	testing.expect_value(t, g.regard[0], 0)
+	testing.expect_value(t, regard_word(g, 0), "neutral")
+	cost := your_cost(g, 0, .Flour)
+	// Trade raises it: a point per REGARD_TRADE traded.
+	g.money = 10_000
+	_, paid := buy(g, .Flour, 40)
+	testing.expect_value(t, g.regard[0], paid / REGARD_TRADE)
+	// A good name: cheaper to buy, dearer to sell.
+	g.markets[0] = g.usual[0]
+	g.regard[0] = 50
+	testing.expect_value(t, regard_word(g, 0), "warm")
+	testing.expect(t, your_cost(g, 0, .Flour) <= cost)
+	g.regard[0] = 100
+	testing.expect(t, your_take(g, 0, .Flour) <= your_cost(g, 0, .Flour))
+	// Deliveries: on time raises it, late lowers it.
+	g.regard[1] = 0
+	g.carried[0] = {from = 0, to = 1, reward = 50, due = g.turn + 10}
+	g.carried[1] = {from = 0, to = 1, reward = 50, due = g.turn - 1}
+	g.n_carried = 2
+	g.docked = 1
+	complete_deliveries(g)
+	testing.expect_value(t, g.regard[1], REGARD_ON_TIME + REGARD_LATE)
+	// It drifts back toward 0.
+	g.regard[1] = 3
+	g.regard[2] = -3
+	g.turn = REGARD_DRIFT
+	drift_regard(g)
+	testing.expect_value(t, g.regard[1], 2)
+	testing.expect_value(t, g.regard[2], -2)
+	// A bad name thins the delivery offers.
+	g.districts[1] = {.Delivery_Service}
+	g.regard[1] = -100
+	make_offers(g)
+	testing.expect_value(t, g.n_offers, 0)
+	g.regard[1] = -60
+	make_offers(g)
+	testing.expect_value(t, g.n_offers, OFFERS_MAX - 1)
+}
+
+// Businesses (Phase 10).
+@(test)
+a_business :: proc(t: ^testing.T) {
+	g := new(Game)
+	defer free(g)
+	trading_post(g)
+	g.has_business[0], g.business_good[0] = true, .Flour
+	price := business_price(g, 0)
+	testing.expect_value(t, price, BUSINESS_PRICE_MONTHS * business_output(.Flour) * base_value(.Flour))
+	g.money = price - 1 // can't pay: not offered
+	do_cmd(g, .Back, 0)
+	do_cmd(g, .Open, int(Sub.Business))
+	testing.expect_value(t, menu(g).n, 1)
+	g.money = price + 100
+	testing.expect_value(t, menu(g).items[0].cmd, Cmd.Buy_Business)
+	worth := score(g)
+	regard0 := g.regard[0]
+	choose(g, 0)
+	testing.expect(t, g.owned[0])
+	testing.expect_value(t, g.money, 100)
+	testing.expect_value(t, g.regard[0], regard0 + REGARD_BUSINESS)
+	testing.expect_value(t, score(g), worth - price + price / 2) // counts at half its price
+	// It makes a month's output a month, up to three months' worth.
+	g.weather_off = true
+	for _ in 0 ..< MONTH_TURNS {tick(g, false)}
+	testing.expect(t, g.stockpile[0] >= business_output(.Flour) - 1 && g.stockpile[0] <= business_output(.Flour))
+	for _ in 0 ..< 10 * MONTH_TURNS {tick(g, false)}
+	testing.expect_value(t, g.stockpile[0], business_hold(g, 0))
+	// Collected into the hold, as much as fits.
+	g.rations = 10_000
+	n := collect(g)
+	testing.expect_value(t, n, min(business_hold(g, 0), hold_tons(g)))
+	testing.expect_value(t, g.cargo[.Flour], n)
+	// Sold back for half.
+	money := g.money
+	testing.expect_value(t, sell_business(g), price / 2)
+	testing.expect_value(t, g.money, money + price / 2)
+	testing.expect(t, !g.owned[0])
+	// From the seed: about half the islands have one, making a good the island trades.
+	h := new(Game)
+	defer free(h)
+	title(h, 4)
+	voyage(h)
+	with := 0
+	for i in 0 ..< h.n_islands {
+		if !h.has_business[i] {continue}
+		with += 1
+		testing.expect(t, h.business_good[i] in h.trades[i])
+	}
+	testing.expect(t, with > 0 && with < h.n_islands)
+}
+
+// Demigods, favour and plights (Phase 10).
+@(test)
+temples_favour_and_plights :: proc(t: ^testing.T) {
+	g := new(Game)
+	defer free(g)
+	trading_post(g)
+	g.weather_off = true
+	g.has_temple[0], g.temple[0] = true, .Ula
+	do_cmd(g, .Back, 0)
+	m := menu(g)
+	found := -1
+	for k in 0 ..< m.n {if m.items[k].cmd == .Open && m.items[k].arg == int(Sub.Temple) {found = k}}
+	testing.expect(t, found >= 0)
+	choose(g, found)
+	testing.expect_value(t, g.sub, Sub.Temple)
+	// Money buys favour, and the island thinks the better of you.
+	g.money = 1000
+	do_cmd(g, .Offer, 100)
+	testing.expect_value(t, g.favour[.Ula], 100 / OFFERING_RATE)
+	testing.expect_value(t, g.money, 900)
+	testing.expect_value(t, g.regard[0], REGARD_OFFERING)
+	// Liked goods count double; others are refused.
+	g.cargo[.Rum], g.cargo[.Pepper] = 5, 5
+	f := g.favour[.Ula]
+	do_cmd(g, .Offer_Goods, int(Good.Rum))
+	testing.expect_value(t, g.favour[.Ula], f + 2 * 5 * base_value(.Rum) / OFFERING_RATE)
+	testing.expect_value(t, g.cargo[.Rum], 0)
+	do_cmd(g, .Offer_Goods, int(Good.Pepper))
+	testing.expect_value(t, g.cargo[.Pepper], 5)
+	// A blessing: no hunger.
+	g.favour[.Ula] = BLESSING_COST
+	do_cmd(g, .Bless, 0)
+	testing.expect(t, has(g, .Hunger_Immunity))
+	testing.expect_value(t, g.favour[.Ula], 0)
+	rations := g.rations
+	tick(g, false)
+	testing.expect_value(t, g.rations, rations)
+	g.plight[.Hunger_Immunity] = 0
+	// Double hunger: twice the rations.
+	afflict(g, .Double_Hunger, 10)
+	rations = g.rations
+	tick(g, false)
+	testing.expect_value(t, g.rations, rations - 2 * g.n_crew)
+	// Lifted at Ula's temple.
+	g.favour[.Ula] = LIFT_COST
+	do_cmd(g, .Lift, 0)
+	testing.expect(t, !has(g, .Double_Hunger))
+	// Food poisoning weakens but does not kill.
+	g.health = 2
+	afflict(g, .Food_Poisoning, 5)
+	for _ in 0 ..< 5 {tick(g, false)}
+	testing.expect(t, g.health >= 1)
+	testing.expect_value(t, g.screen, Screen.Docked)
+	// Neglect: favoured, then let fall to nothing, and Ula curses.
+	g.favour[.Ula] = 0
+	favour(g, .Ula, FAVOURED)
+	testing.expect(t, .Ula in g.favoured)
+	g.favour[.Ula] = 1
+	for g.favour[.Ula] > 0 {tick(g, false)}
+	testing.expect(t, has(g, .Double_Hunger))
+	testing.expect(t, .Ula not_in g.favoured)
+	// From the seed: each demigod has temples.
+	h := new(Game)
+	defer free(h)
+	title(h, 6)
+	voyage(h)
+	count: [Demigod]int
+	for i in 0 ..< h.n_islands {if h.has_temple[i] {count[h.temple[i]] += 1}}
+	for d in Demigod {testing.expect_value(t, count[d], TEMPLES_EACH)}
+}
+
+@(test)
+the_captain_ages :: proc(t: ^testing.T) {
+	g := new(Game)
+	defer free(g)
+	open_sea(g)
+	g.weather_off = true
+	age := age_years(g)
+	testing.expect(t, age >= AGE_START_MIN && age < AGE_START_MIN + AGE_START_SPREAD)
+	// A year a YEAR_TURNS turns.
+	g.age_days = 30 * YEAR_TURNS
+	for _ in 0 ..< YEAR_TURNS {tick(g, false)}
+	testing.expect_value(t, age_years(g), 31)
+	testing.expect_value(t, health_max(g), STAT_MAX)
+	// From AGE_DECLINE, birthdays cost skill and the most health recovered.
+	g.age_days = AGE_DECLINE * YEAR_TURNS - 1
+	melee := g.crew[0].skills[.Melee]
+	tick(g, false)
+	testing.expect_value(t, age_years(g), AGE_DECLINE)
+	testing.expect_value(t, g.crew[0].skills[.Melee], melee - AGE_SKILL_LOSS)
+	testing.expect_value(t, health_max(g), STAT_MAX - AGE_HEALTH_LOSS)
+	testing.expect(t, g.health <= health_max(g))
+	// Blessed, no ageing; cursed, twice as fast.
+	d := g.age_days
+	afflict(g, .Ageing_Immunity, 5)
+	for _ in 0 ..< 5 {tick(g, false)}
+	testing.expect_value(t, g.age_days, d)
+	afflict(g, .Double_Ageing, 5)
+	for _ in 0 ..< 5 {tick(g, false)}
+	testing.expect_value(t, g.age_days, d + 10)
+}
+
+@(test)
+island_life_round_trips :: proc(t: ^testing.T) {
+	g := new(Game)
+	defer free(g)
+	title(g, 12)
+	voyage(g)
+	g.regard[0], g.regard[1] = 77, -40
+	for i in 0 ..< g.n_islands {
+		if g.has_business[i] {
+			g.owned[i] = true
+			g.stockpile[i] = 3
+			break
+		}
+	}
+	g.favour = {.Ula = 120, .Tamaro = 7}
+	g.favoured = {.Ula}
+	g.plight[.Double_Ageing] = 150
+	g.age_days = 47 * YEAR_TURNS + 33
+	buf: [SAVE_SIZE]u8
+	save_encode(g, &buf)
+	h := new(Game)
+	defer free(h)
+	testing.expect_value(t, save_decode(h, buf[:]), Load_Error.None)
+	testing.expect(t, h.regard == g.regard)
+	testing.expect(t, h.owned == g.owned && h.stockpile == g.stockpile)
+	testing.expect(t, h.favour == g.favour && h.favoured == g.favoured)
+	testing.expect(t, h.plight == g.plight)
+	testing.expect_value(t, h.age_days, g.age_days)
 }

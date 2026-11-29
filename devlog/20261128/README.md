@@ -90,3 +90,30 @@ Claude made the case against the game at the user's request; the user picked wha
   orders" returns to the quick menu at a round's start. Then the foe acts as in a quick round. Not saved mid-battle.
 - Checked in the browser: the 800×480 layout, the crew table, the market, the chart, and a battle with a sea monster
   (guards, a miss, the foe's turn, Patch hull offered once damaged). 106 native tests.
+
+## Phase 10: Island life
+
+The user chose: reputation earned by dealings; businesses bought, then collected; offerings buy blessings; and add
+ageing (November 28, 2026).
+
+- **Reputation:** each island regards you from -100 to +100 (hated to beloved). Trade there (a point per 200 money),
+  on-time deliveries (+5), temple offerings (+2) and buying its business (+10) raise it; late deliveries (-5),
+  abandoned ones (-10, at the island that waited), crew deserting there (-5) and attacking merfolk near it (-10) lower
+  it. Each step of 25 moves its prices 2% your way, with a sale capped at what the island asks for that same unit, so
+  buying and selling back still never pays (the round-trip test now runs at -100, 0 and +100 regard). Good regard
+  raises delivery rewards 5% a step; from -50 there is one offer fewer, and none at -100. Merfolk deal by the regard
+  of the nearest island. It drifts a point toward 0 every 50 turns. The port panel says how they find you.
+- **Businesses:** about half the islands sell one (a mill, a sawmill, a distillery...) making a good that island
+  trades: about 100 a month at base value, priced at 15 months' output, stockpiling up to three months'. Docking
+  collects what fits in the hold. Sell it back for half; it counts toward your score at half its price.
+- **Demigods:** Ula of the harvest (blessing: no hunger; her curse: double hunger; she also lifts food poisoning) and
+  Tamaro of years (blessing: ageless; his curse: double ageing), with three temples each. Offerings: 20 or 100 money
+  (a point of favour per 5), or up to ten of a good they like (counting double). A blessing costs 100 favour and lasts
+  300 turns; lifting a curse costs 50. Favour fades a point every 20 turns; once you reach 100 with one, letting it
+  fall to nothing brings that one's curse for 200 turns, and a desertion has a 15% chance of a curse. Street food
+  poisons one purchase in ten (health falls a point a turn but never to 0). Plights show on the stats bar.
+- **Ageing:** the captain starts 35 to 50 and ages a year every 360 turns. From 50, each birthday costs two points of
+  every skill and five of the most health recovered. Age shows in the bottom strip and on the captain's card.
+- Port menus now run past nine items (Temple of ..., business). Save version 13 (147 bytes more).
+- Checked in the browser (QA seed 6): the port panel's regard, age, the temple and an offering, the business for sale.
+  111 native tests.

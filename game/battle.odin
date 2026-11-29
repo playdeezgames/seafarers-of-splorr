@@ -31,7 +31,7 @@ can_command :: proc(g: ^Game) -> bool {
 
 take_command :: proc(g: ^Game) {
 	if !can_command(g) {return}
-	if g.foe.kind == .Merfolk {g.foe.hostile = true}
+	if g.foe.kind == .Merfolk {attack_merfolk(g)}
 	g.battle = {on = true}
 	g.cursor = 0
 }

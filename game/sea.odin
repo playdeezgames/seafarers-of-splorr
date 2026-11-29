@@ -274,15 +274,23 @@ bribe :: proc(g: ^Game) -> bool {
 	return true
 }
 
-// Merfolk prices: they sell their pearls and coral cheaply and buy your goods dearly; better after a good parley.
+// Merfolk prices: they sell their pearls and coral cheaply and buy your goods dearly; better after a good parley, and
+// better or worse with the regard of the nearest island, their neighbours (Phase 10).
 merfolk_sells :: proc(g: ^Game, good: Good) -> int {
-	pct := g.foe.friendly ? 50 : 60
+	pct := (g.foe.friendly ? 50 : 60) - REGARD_PRICE * regard_step(g, nearest_island(g))
 	return max(1, base_value(good) * pct / 100)
 }
 
 merfolk_pays :: proc(g: ^Game, good: Good) -> int {
-	pct := g.foe.friendly ? 130 : 120
+	pct := (g.foe.friendly ? 130 : 120) + REGARD_PRICE * regard_step(g, nearest_island(g))
 	return max(1, base_value(good) * pct / 100)
+}
+
+// Attacking merfolk: the nearest island, their neighbours, thinks the less of you.
+attack_merfolk :: proc(g: ^Game) {
+	if g.foe.hostile {return}
+	g.foe.hostile = true
+	regard(g, nearest_island(g), REGARD_MERFOLK)
 }
 
 // What the merfolk would pay for every land good aboard.

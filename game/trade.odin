@@ -167,7 +167,7 @@ buyable :: proc(g: ^Game, good: Good, n: int) -> int {
 	money, used, have := g.money, hold_used(g), g.cargo[good]
 	k := 0
 	for k < n {
-		p := cost_at(g, &m, good)
+		p := cost_at(g, i, &m, good)
 		if p > money || used + GOODS[good].tons > hold_tons(g) || have >= CARGO_MAX {break}
 		money -= p
 		used += GOODS[good].tons
@@ -239,6 +239,7 @@ buy :: proc(g: ^Game, good: Good, n: int) -> (count, cost: int) {
 		count += 1
 		nudge(&g.markets[i].supply, GOODS[good].recipe, -1)
 	}
+	traded(g, i, cost)
 	return
 }
 
@@ -255,6 +256,7 @@ sell :: proc(g: ^Game, good: Good, n: int) -> (count, takings: int) {
 		count += 1
 		nudge(&g.markets[i].supply, GOODS[good].recipe, 1)
 	}
+	traded(g, i, takings)
 	return
 }
 

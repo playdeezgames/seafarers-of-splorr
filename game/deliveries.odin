@@ -80,14 +80,17 @@ make_offers :: proc(g: ^Game) {
 	g.n_offers = 0
 	i := g.docked
 	if i == NO_ISLAND || .Delivery_Service not_in g.districts[i] || g.n_islands < 2 {return}
-	for g.n_offers < OFFERS_MAX {
+	// Regard: a bad name thins the offers (one fewer from -50, none at -100); a good one raises the rewards 5% a step.
+	step := regard_step(g, i)
+	most := step <= -4 ? 0 : (step <= -2 ? OFFERS_MAX - 1 : OFFERS_MAX)
+	for g.n_offers < most {
 		to := rng_below(&g.rng, g.n_islands - 1)
 		if to >= i {to += 1}
 		d := leagues_between(g, i, to)
 		o := Delivery {
 			from   = i,
 			to     = to,
-			reward = 10 + d + rng_below(&g.rng, 2 * d + 1),
+			reward = (10 + d + rng_below(&g.rng, 2 * d + 1)) * (100 + 5 * max(step, 0)) / 100,
 			due    = g.turn + DEADLINE_FACTOR * d,
 		}
 		for k in 0 ..< 6 {o.words[k] = u8(rng_below(&g.rng, 8))}
@@ -128,6 +131,7 @@ complete_deliveries :: proc(g: ^Game) -> (count, paid: int) {
 			continue
 		}
 		p := pay_for(g, d)
+		regard(g, d.to, g.turn <= d.due ? REGARD_ON_TIME : REGARD_LATE)
 		g.money = min(g.money + p, MONEY_MAX)
 		paid += p
 		count += 1

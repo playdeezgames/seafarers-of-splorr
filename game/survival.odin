@@ -38,7 +38,7 @@ hull_clean :: proc(g: ^Game, s: Side) -> int {
 // storm may batter the ship), and the voyage may end.
 // Returns false when it ended.
 tick :: proc(g: ^Game, under_way: bool) -> bool {
-	eaters := max(g.n_crew, 1) + g.n_passengers
+	eaters := (max(g.n_crew, 1) + g.n_passengers) * hunger(g) // none blessed, twice cursed (Phase 10)
 	if g.rations >= eaters {
 		g.rations -= eaters
 		g.satiety = min(g.satiety + 1, STAT_MAX)
@@ -50,11 +50,14 @@ tick :: proc(g: ^Game, under_way: bool) -> bool {
 		crew_starve(g)
 	}
 	if g.satiety == STAT_MAX {
-		g.health = min(g.health + 1, STAT_MAX)
+		g.health = min(g.health + 1, health_max(g)) // less with age
 		crew_recover(g)
 	}
 	drift_markets(g)
 	weather_turn(g)
+	drift_regard(g)
+	run_businesses(g)
+	plight_turn(g)
 	if g.notoriety > 0 && g.turn % NOTORIETY_FADE == 0 {g.notoriety -= 1}
 	if under_way {
 		for s in Side {g.foul[s] = min(g.foul[s] + foul_per_turn(g), FOUL_MAX)}
@@ -85,7 +88,7 @@ tick :: proc(g: ^Game, under_way: bool) -> bool {
 
 // Net worth: money plus the cargo at its base value (the user's choice of score, November 27, 2026).
 score :: proc(g: ^Game) -> int {
-	return g.money + cargo_value(g)
+	return g.money + cargo_value(g) + business_worth(g)
 }
 
 end_voyage :: proc(g: ^Game, o: Outcome) {

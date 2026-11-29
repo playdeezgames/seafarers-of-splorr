@@ -174,6 +174,7 @@ begin_voyage :: proc(g: ^Game, p: Profession, skills: [Skill]int, with_crew := t
 		hp         = STAT_MAX,
 	}
 	g.n_crew = 1
+	start_age(g)
 	if with_crew {
 		for _ in 0 ..< START_CREW {
 			g.crew[g.n_crew] = hireling(&r)
@@ -239,14 +240,22 @@ gaming_chance :: proc(g: ^Game) -> int {
 }
 
 // What you pay for one of the good, and what you are paid, after bargaining.
-your_cost :: proc(g: ^Game, i: int, good: Good) -> int {return cost_at(g, &g.markets[i], good)}
+your_cost :: proc(g: ^Game, i: int, good: Good) -> int {return cost_at(g, i, &g.markets[i], good)}
 
-cost_at :: proc(g: ^Game, m: ^Market, good: Good) -> int {
-	return max(1, market_price(g, m, good) * (100 - bargain_percent(g)) / 100)
+// What island i asks you for one, with its market in state m: after bargaining and its regard for you.
+cost_at :: proc(g: ^Game, i: int, m: ^Market, good: Good) -> int {
+	p := market_price(g, m, good) * (100 - bargain_percent(g)) / 100
+	return max(1, p * (100 - REGARD_PRICE * regard_step(g, i)) / 100)
 }
 
 your_take :: proc(g: ^Game, i: int, good: Good) -> int {
-	return max(1, take_price(g, i, good) * (100 + bargain_percent(g)) / 100)
+	// After bargaining and regard, but never more than the island would ask for that same unit, so buying and selling
+	// back can never pay however good your name (the round trip retraces the very market states).
+	m := g.markets[i]
+	nudge(&m.supply, GOODS[good].recipe, 1)
+	p := take_price(g, i, good) * (100 + bargain_percent(g)) / 100
+	p = p * (100 + REGARD_PRICE * regard_step(g, i)) / 100
+	return max(1, min(p, cost_at(g, i, &m, good)))
 }
 
 wages :: proc(g: ^Game) -> int {
@@ -298,6 +307,8 @@ settle_crew :: proc(g: ^Game) -> int {
 		logf(g, "%s left, unpaid.", member_name(g.crew[k], buf[:]))
 		note(g, .Deserted, g.docked, int(g.crew[k].name_seed))
 		notorious(g)
+		regard(g, g.docked, REGARD_DESERTION)
+		desertion_curse(g)
 		remove_member(g, k)
 	}
 	g.wage_turns = 0
@@ -311,6 +322,8 @@ settle_crew :: proc(g: ^Game) -> int {
 			logf(g, "%s left, hungry.", member_name(g.crew[k], buf[:]))
 			note(g, .Deserted, g.docked, int(g.crew[k].name_seed))
 			notorious(g)
+			regard(g, g.docked, REGARD_DESERTION)
+			desertion_curse(g)
 			remove_member(g, k)
 		}
 	}

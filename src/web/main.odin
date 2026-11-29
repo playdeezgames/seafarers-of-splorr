@@ -212,7 +212,8 @@ draw :: proc(g: ^game.Game) {
 		if g.sub == .Member && g.pick < g.n_crew {
 			m := g.crew[g.pick]
 			if g.pick == 0 {m.hp = g.health}
-			draw_sheet(m, g.pick == 0 ? "Captain" : game.PROFESSION_NAMES[m.profession], g.pick == 0)
+			rb: [32]u8
+			draw_sheet(m, g.pick == 0 ? fmt.bprintf(rb[:], "Captain, age %d", game.age_years(g)) : game.PROFESSION_NAMES[m.profession], g.pick == 0)
 		}
 		if g.sub == .Candidate && g.pick < g.n_candidates {
 			draw_sheet(g.candidates[g.pick], "For hire", false)
@@ -490,7 +491,9 @@ CLEAN_WARN :: 90 // percent: the dirtier side's cleanliness shows below this
 draw_hud :: proc(g: ^game.Game) {
 	buf: [48]u8
 	clean := min(game.hull_clean(g, .Port), game.hull_clean(g, .Starboard))
-	attention := g.satiety < game.STAT_MAX || clean < CLEAN_WARN
+	plighted := false
+	for p in game.Plight {if g.plight[p] > 0 {plighted = true}}
+	attention := g.satiety < game.STAT_MAX || clean < CLEAN_WARN || plighted
 	fill_rect(0, 0, game.PANEL_X, attention ? 31 : 17, DEEP, 0.7)
 	// One line across: Food, Health, Hull, Money, Hold, Crew; a second only when Fed or the hull needs attention.
 	food: u32 = g.rations == 0 ? RED : (g.rations < 100 ? GOLD : WHITE)
@@ -504,6 +507,14 @@ draw_hud :: proc(g: ^game.Game) {
 	if attention {
 		if g.satiety < game.STAT_MAX {draw_text(4, 26, fmt.bprintf(buf[:], "Fed %d", g.satiety), g.satiety < 50 ? RED : GOLD, 1, false)}
 		if clean < CLEAN_WARN {draw_text(84, 26, fmt.bprintf(buf[:], "Hull clean %d%%", clean), clean < 60 ? GOLD : DIM, 1, false)}
+		// Blessings in gold, curses in red, with the turns left.
+		x := f32(200)
+		for p in game.Plight {
+			if g.plight[p] == 0 {continue}
+			label := fmt.bprintf(buf[:], "%s %d", game.PLIGHT_NAMES[p], g.plight[p])
+			draw_text(x, 26, label, p in game.BLESSINGS ? GOLD : RED, 1, false)
+			x += f32(len(label) * 6 + 12)
+		}
 	}
 
 	OVERLAID :: bit_set[game.Sub]{.Trade, .Market, .Sea_Goods}
@@ -514,6 +525,8 @@ draw_hud :: proc(g: ^game.Game) {
 	draw_text(4, y - 4, fmt.bprintf(buf[:], "%d %s %s", game.day_of_month(g.turn), game.MONTH_NAMES[game.month(g.turn)], game.SEASON_NAMES[s]), s == .Autumn || s == .Winter ? GOLD : DIM, 1, false)
 	draw_text(120, y - 4, fmt.bprintf(buf[:], "Wind %s %s", game.compass(g.wind_dir), game.WIND_NAMES[g.wind_force]), g.wind_force == .Strong ? GOLD : WHITE, 1, false)
 	if g.rats > 0 {draw_text(240, y - 4, fmt.bprintf(buf[:], "Rats %d", g.rats), g.rats >= 50 ? RED : GOLD, 1, false)}
+	age := game.age_years(g)
+	draw_text(424, y - 4, fmt.bprintf(buf[:], "Age %d", age), age >= game.AGE_DECLINE ? GOLD : DIM, 1, false)
 	if g.docked != game.NO_ISLAND {
 		b := game.beach_here(g)
 		draw_text(330, y - 4, fmt.bprintf(buf[:], "Beach %s", game.BEACH_NAMES[b]), b == .None ? DIM : WHITE, 1, false)
@@ -877,12 +890,27 @@ draw_panel :: proc(g: ^game.Game) {
 			draw_text(tx, 14, "Dark alley", GOLD, 1, false)
 			draw_text(tx, 28, fmt.bprintf(buf[:], "Stakes %d", g.stakes[g.docked]), WHITE, 1, false)
 			draw_text(tx, 42, fmt.bprintf(buf[:], "Money %d", g.money), DIM, 1, false)
+		case .Business:
+			i := g.docked
+			good := g.business_good[i]
+			draw_text(tx, 14, g.owned[i] ? "Your business" : "A business for sale", GOLD, 1, false)
+			draw_text(tx, 28, fmt.bprintf(buf[:], "%s: %d %s a month", game.BUSINESS_NAMES[good], game.business_output(good), game.GOODS[good].name), WHITE, 1, false)
+			if g.owned[i] {
+				draw_text(tx, 42, fmt.bprintf(buf[:], "Stockpile %d of %d", g.stockpile[i], game.business_hold(g, i)), DIM, 1, false)
+			} else {
+				draw_text(tx, 42, fmt.bprintf(buf[:], "Price %d; money %d", game.business_price(g, i), g.money), DIM, 1, false)
+			}
+		case .Temple:
+			d, _ := game.temple_here(g)
+			draw_text(tx, 14, fmt.bprintf(buf[:], "Temple of %s", game.DEMIGOD_NAMES[d]), GOLD, 1, false)
+			draw_text(tx, 28, fmt.bprintf(buf[:], "Favour %d; blessing %d", g.favour[d], game.BLESSING_COST), WHITE, 1, false)
+			draw_text(tx, 42, fmt.bprintf(buf[:], "Grants %s", game.PLIGHT_NAMES[game.BLESSING[d]]), DIM, 1, false)
 		case .Vendor:
 			draw_text(tx, 14, "Street vendor", GOLD, 1, false)
 			draw_text(tx, 28, fmt.bprintf(buf[:], "Money %d", g.money), WHITE, 1, false)
 			draw_text(tx, 42, fmt.bprintf(buf[:], "%d lots left today", g.vendor_stock), DIM, 1, false)
 		}
-		if g.sub == .Deliveries || g.sub == .Offer || g.sub == .Carried || g.sub == .Carried_Detail || g.sub == .Vendor || g.sub == .Alley {break}
+		if g.sub == .Deliveries || g.sub == .Offer || g.sub == .Carried || g.sub == .Carried_Detail || g.sub == .Vendor || g.sub == .Alley || g.sub == .Business || g.sub == .Temple {break}
 		if g.sub == .Fare || g.sub == .Passengers || g.sub == .Passenger || g.sub == .Ship || g.sub == .Ships || g.sub == .Fittings || g.sub == .Cargo {break}
 		if g.sub == .Market || g.sub == .Trade {
 			draw_text(tx, 14, fmt.bprintf(buf[:], "Money %d", g.money), GOLD, 1, false)
@@ -898,8 +926,12 @@ draw_panel :: proc(g: ^game.Game) {
 			break
 		}
 		draw_text(tx, 14, fmt.bprintf(buf[:], "Turn %d of %d", g.turn, game.TURN_LIMIT), WHITE, 1, false)
-		draw_text(tx, 28, "Docked at", DIM, 1, false)
-		if g.docked != game.NO_ISLAND {draw_text(tx, 42, game.island_name(g, g.docked), GOLD, 1, false)}
+		if g.docked != game.NO_ISLAND {
+			i := g.docked
+			draw_text(tx, 28, fmt.bprintf(buf[:], "Docked at %s", game.island_name(g, i)), GOLD, 1, false)
+			step := game.regard_step(g, i)
+			draw_text(tx, 42, fmt.bprintf(buf[:], "They find you %s (%+d)", game.regard_word(g, i), g.regard[i]), step > 0 ? GOLD : (step < 0 ? RED : DIM), 1, false)
+		}
 	case .Sea:
 		if crew_panel(g, tx) {break}
 		if g.sub == .Encounter && g.foe.kind != .None && g.battle.on && g.battle.actor < g.n_crew {

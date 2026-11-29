@@ -62,6 +62,8 @@ Sub :: enum u8 {
 	Encounter, // something met at sea (g.foe)
 	Sea_Goods, // docked: selling whale oil, pearls and coral
 	Orders, // the crew's jobs: fishing and hunting rats
+	Business, // the docked island's business: buy, collect, sell (Phase 10)
+	Temple, // the docked island's temple: offerings, blessings, lifting curses (Phase 10)
 	Cargo, // what is in the hold (the user's request, November 28, 2026): on the main menu at sea and in port
 }
 
@@ -146,6 +148,13 @@ Cmd :: enum u8 {
 	Hunt_Rats,
 	Train, // arg: Skill, for crew member g.pick
 	Command, // take command of the fight: a tactical battle
+	Buy_Business,
+	Offer, // arg: money
+	Offer_Goods, // arg: Good
+	Bless,
+	Lift,
+	Sell_Business,
+	Collect,
 	Act, // arg: Act, for the battle's current actor
 }
 
@@ -204,6 +213,16 @@ Game :: struct {
 	districts:  [ISLAND_MAX]bit_set[District], // from the seed
 	schools:    [ISLAND_MAX]bit_set[Skill], // what each island teaches, from the seed (training)
 	beaches:    [ISLAND_MAX][Season]Beach, // each island's careening beach by season, from the seed
+	has_business:  [ISLAND_MAX]bool, // a business for sale there, from the seed (Phase 10)
+	business_good: [ISLAND_MAX]Good, // and what it makes
+	owned:      [ISLAND_MAX]bool, // businesses you own
+	stockpile:  [ISLAND_MAX]int, // and what each has made for you to collect
+	has_temple: [ISLAND_MAX]bool, // a temple there, from the seed (Phase 10)
+	temple:     [ISLAND_MAX]Demigod, // and to whom
+	favour:     [Demigod]int,
+	favoured:   bit_set[Demigod], // reached FAVOURED: let favour fall to nothing and they curse you
+	plight:     [Plight]int, // turns left of each blessing and curse
+	age_days:   int, // the captain's age in turns (a year is YEAR_TURNS)
 	offers:     [OFFERS_MAX]Delivery, // at the docked island's delivery service
 	n_offers:   int,
 	carried:    [CARRY_MAX]Delivery,
@@ -221,6 +240,8 @@ Game :: struct {
 	page:       int, // Head for page
 	crew:       [CREW_MAX]Member, // crew[0] is the captain
 	n_crew:     int,
+	regard:     [ISLAND_MAX]int, // each island's regard for you, -100 ..= 100 (Phase 10)
+	trade_credit: [ISLAND_MAX]int, // money traded toward the next point of regard (not saved)
 	notoriety:  int, // percent added to the wages sailors ask (deaths and desertions); fades
 	candidates: [CANDIDATES_MAX]Member, // at the docked island's tavern
 	n_candidates: int,
@@ -283,6 +304,8 @@ start_world :: proc(g: ^Game, seed: u64) {
 	generate_districts(g)
 	generate_schools(g)
 	generate_beaches(g)
+	generate_businesses(g)
+	generate_temples(g)
 	generate_stakes(g)
 	g.hand_state = .None
 	for i in 0 ..< ISLAND_MAX {g.seen[i] = {turn = NEVER_SEEN}}
@@ -301,6 +324,10 @@ start_world :: proc(g: ^Game, seed: u64) {
 	g.foe = {}
 	start_weather(g)
 	g.notoriety = 0
+	g.regard, g.trade_credit = {}, {}
+	g.owned, g.stockpile = {}, {}
+	g.favour, g.favoured, g.plight = {}, {}, {}
+	start_age(g)
 	g.n_candidates, g.n_logbook, g.wage_turns, g.log_page = 0, 0, 0, 0
 	if g.n_islands > 0 {
 		if x, y, ok := mooring(g, 0); ok {
@@ -429,6 +456,31 @@ menu :: proc(g: ^Game) -> (m: Menu) {
 		case .Ship, .Ships, .Fittings, .Fare, .Passengers, .Passenger, .Cargo:
 			ship_menu(g, &m)
 			return
+		case .Temple:
+			d, _ := temple_here(g)
+			for amount in ([2]int{20, 100}) {
+				if amount <= g.money {addf(g, &m, .Offer, amount, "Offer %d", amount)}
+			}
+			for good in LIKED[d] {
+				if g.cargo[good] > 0 {addf(g, &m, .Offer_Goods, int(good), "Offer %d %s", min(g.cargo[good], 10), GOODS[good].name)}
+			}
+			if can_bless(g) {addf(g, &m, .Bless, 0, "Ask a blessing (%d favour)", BLESSING_COST)}
+			if p, ok := liftable(g); ok {addf(g, &m, .Lift, 0, "Lift %s (%d)", PLIGHT_NAMES[p], LIFT_COST)}
+			add(g, &m, "Back", .Back)
+			return
+		case .Business:
+			i := g.docked
+			if g.owned[i] {
+				good := g.business_good[i]
+				if g.stockpile[i] > 0 && hold_used(g) + GOODS[good].tons <= hold_tons(g) {
+					addf(g, &m, .Collect, 0, "Collect %d %s", g.stockpile[i], GOODS[good].name)
+				}
+				addf(g, &m, .Sell_Business, 0, "Sell it, %d", business_price(g, i) / 2)
+			} else if business_price(g, i) <= g.money {
+				addf(g, &m, .Buy_Business, 0, "Buy it, %d", business_price(g, i))
+			}
+			add(g, &m, "Back", .Back)
+			return
 		case .Vendor:
 			// Only what you can buy (the user's request, November 28, 2026).
 			lots := vendor_lots(g)
@@ -448,6 +500,10 @@ menu :: proc(g: ^Game) -> (m: Menu) {
 		add(g, &m, .Shipyard in ds ? "Ship and shipyard" : "Ship", .Open, int(Sub.Ship))
 		add(g, &m, "Crew", .Open, int(Sub.Crew))
 		add(g, &m, "Cargo", .Open, int(Sub.Cargo))
+		if d, ok := temple_here(g); ok {addf(g, &m, .Open, int(Sub.Temple), "Temple of %s", DEMIGOD_SHORT[d])}
+		if g.docked != NO_ISLAND && g.has_business[g.docked] {
+			addf(g, &m, .Open, int(Sub.Business), g.owned[g.docked] ? "Your business" : "A business for sale")
+		}
 		add(g, &m, "Back to title", .To_Title)
 	case .Sea:
 		switch g.sub {
@@ -524,7 +580,7 @@ menu :: proc(g: ^Game) -> (m: Menu) {
 			add(g, &m, "Next good", .Book_Step, 1)
 			add(g, &m, "Previous good", .Book_Step, -1)
 			add(g, &m, "Back", .Back)
-		case .Careen, .Market, .Trade, .Deliveries, .Offer, .Carried, .Carried_Detail, .Vendor, .Alley, .Custom:
+		case .Careen, .Market, .Trade, .Deliveries, .Offer, .Carried, .Carried_Detail, .Vendor, .Alley, .Custom, .Business, .Temple:
 			add(g, &m, "Back", .Back)
 		}
 	}
@@ -974,7 +1030,7 @@ do_cmd :: proc(g: ^Game, cmd: Cmd, arg: int) {
 		g.cursor = 0
 	case .Fight:
 		if g.sub != .Encounter || g.foe.state == .Distant || g.foe.state == .Trading || g.battle.on {return}
-		if g.foe.kind == .Merfolk {g.foe.hostile = true}
+		if g.foe.kind == .Merfolk {attack_merfolk(g)}
 		sound(g, .Clash)
 		fight_round(g)
 		g.cursor = 0
@@ -1164,6 +1220,7 @@ do_cmd :: proc(g: ^Game, cmd: Cmd, arg: int) {
 		}
 		if w := settle_crew(g); w > 0 {logf(g, "Wages paid: %d.", w)}
 		if rats_board(g) > 0 {logf(g, "Rats come aboard!")}
+		if got := collect(g); got > 0 {logf(g, "Collected %d %s from %s.", got, GOODS[g.business_good[target]].name, BUSINESS_NAMES[g.business_good[target]])}
 		make_offers(g)
 		make_candidates(g)
 		make_fare_offers(g)
@@ -1245,8 +1302,73 @@ do_cmd :: proc(g: ^Game, cmd: Cmd, arg: int) {
 		if arg < 0 || arg >= g.n_carried {return}
 		g.pick = arg
 		open(g, .Carried_Detail)
+	case .Offer:
+		if g.sub != .Temple {return}
+		if pts := offer_money(g, arg); pts > 0 {
+			d, _ := temple_here(g)
+			logf(g, "%s is pleased: +%d favour.", DEMIGOD_SHORT[d], pts)
+			g.want_save = true
+		} else {
+			sound(g, .Deny)
+		}
+	case .Offer_Goods:
+		if g.sub != .Temple || arg < 0 || arg > int(max(Good)) {return}
+		if pts := offer_goods(g, Good(arg), 10); pts > 0 {
+			d, _ := temple_here(g)
+			logf(g, "%s delights in it: +%d favour.", DEMIGOD_SHORT[d], pts)
+			g.want_save = true
+		} else {
+			sound(g, .Deny)
+		}
+	case .Bless:
+		if g.sub != .Temple {return}
+		d, _ := temple_here(g)
+		if !bless(g) {
+			sound(g, .Deny)
+			return
+		}
+		sound(g, .Win)
+		logf(g, "%s blesses you: %s.", DEMIGOD_SHORT[d], PLIGHT_NAMES[BLESSING[d]])
+		g.want_save = true
+	case .Lift:
+		if g.sub != .Temple {return}
+		p, ok := liftable(g)
+		if !ok || !lift(g) {
+			sound(g, .Deny)
+			return
+		}
+		sound(g, .Win)
+		logf(g, "The %s is lifted.", PLIGHT_NAMES[p])
+		g.want_save = true
+	case .Buy_Business:
+		if g.sub != .Business || !buy_business(g) {
+			sound(g, .Deny)
+			return
+		}
+		sound(g, .Coins)
+		logf(g, "You own %s here.", BUSINESS_NAMES[g.business_good[g.docked]])
+		g.want_save = true
+	case .Sell_Business:
+		if g.sub != .Business {return}
+		if v := sell_business(g); v > 0 {
+			sound(g, .Coins)
+			logf(g, "Sold for %d.", v)
+			g.want_save = true
+		}
+	case .Collect:
+		if g.sub != .Business {return}
+		if n := collect(g); n > 0 {
+			logf(g, "Collected %d %s.", n, GOODS[g.business_good[g.docked]].name)
+			g.want_save = true
+		} else {
+			sound(g, .Deny)
+			logf(g, "The hold is full.")
+		}
 	case .Abandon:
-		if g.sub != .Carried_Detail || !abandon(g, g.pick) {return}
+		if g.sub != .Carried_Detail || g.pick < 0 || g.pick >= g.n_carried {return}
+		to := g.carried[g.pick].to
+		if !abandon(g, g.pick) {return}
+		regard(g, to, REGARD_ABANDON) // the island that waited for it hears
 		logf(g, "Delivery abandoned.")
 		open(g, .Carried)
 		g.want_save = true
@@ -1256,6 +1378,10 @@ do_cmd :: proc(g: ^Game, cmd: Cmd, arg: int) {
 		if n > 0 {
 			sound(g, .Coins)
 			logf(g, "Bought %d for %d.", n * VENDOR_LOT, cost)
+			if rng_below(&g.rng, 100) < POISON_CHANCE {
+				afflict(g, .Food_Poisoning, 10 + rng_below(&g.rng, 21))
+				logf(g, "Bad street food: food poisoning!")
+			}
 			g.want_save = true
 			if vendor_lots(g) == 0 {open(g, .Vendor)} // nothing more you can buy: back to the port
 		} else {
