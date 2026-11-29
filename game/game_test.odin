@@ -3103,3 +3103,284 @@ island_life_round_trips :: proc(t: ^testing.T) {
 	testing.expect(t, h.plight == g.plight)
 	testing.expect_value(t, h.age_days, g.age_days)
 }
+
+// Phase 11: sunken treasure.
+
+has_cmd :: proc(g: ^Game, c: Cmd) -> bool {
+	m := menu(g)
+	for k in 0 ..< m.n {if m.items[k].cmd == c {return true}}
+	return false
+}
+
+@(test)
+wrecks_lie_in_open_water_from_the_seed :: proc(t: ^testing.T) {
+	g := new(Game)
+	defer free(g)
+	h := new(Game)
+	defer free(h)
+	title(g, 12)
+	title(h, 12)
+	for w in 0 ..< WRECKS {
+		testing.expect(t, clear_water(g, int(g.wrecks[w].x), int(g.wrecks[w].y)))
+		testing.expect(t, g.wrecks[w] == h.wrecks[w])
+		testing.expect(t, g.wrecks[w].chest >= CHEST_MIN && g.wrecks[w].chest < CHEST_MIN + CHEST_SPREAD)
+		testing.expect(t, !wreck_known(g, w))
+	}
+	testing.expect_value(t, pieces_wanted(g), WRECKS * PIECES)
+}
+
+@(test)
+map_pieces_and_forgeries :: proc(t: ^testing.T) {
+	g := new(Game)
+	defer free(g)
+	trading_post(g)
+	g.districts[0] += {.Dark_Alley}
+	do_cmd(g, .Back, 0)
+	do_cmd(g, .Open, int(Sub.Alley))
+	g.money = 1000
+	// No seller, nothing to buy.
+	g.map_offer = {wreck = -1}
+	testing.expect(t, !has_cmd(g, .Buy_Piece))
+	// A genuine piece.
+	g.map_offer = {wreck = 1, piece = 2, price = 150}
+	testing.expect(t, has_cmd(g, .Buy_Piece))
+	do_cmd(g, .Buy_Piece, 0)
+	testing.expect_value(t, g.money, 850)
+	testing.expect(t, 2 in g.wreck_state[1].pieces)
+	testing.expect_value(t, g.map_offer.wreck, -1)
+	// A forgery you did not spot: the money is gone, and no piece.
+	g.map_offer = {wreck = 1, piece = 0, price = 150, fake = true}
+	do_cmd(g, .Buy_Piece, 0)
+	testing.expect_value(t, g.money, 700)
+	testing.expect(t, 0 not_in g.wreck_state[1].pieces)
+	// One you spotted is not for sale.
+	g.map_offer = {wreck = 1, piece = 0, price = 150, fake = true, spotted = true}
+	testing.expect(t, !has_cmd(g, .Buy_Piece))
+	do_cmd(g, .Buy_Piece, 0)
+	testing.expect_value(t, g.money, 700)
+	// Nor one beyond the purse.
+	g.map_offer = {wreck = 1, piece = 0, price = 150}
+	g.money = 100
+	testing.expect(t, !has_cmd(g, .Buy_Piece))
+	// The last piece makes the map whole, logged.
+	g.money = 1000
+	g.wreck_state[1].pieces = {1, 2}
+	logged := g.n_logbook
+	do_cmd(g, .Buy_Piece, 0)
+	testing.expect(t, map_whole(g, 1) && wreck_known(g, 1))
+	testing.expect_value(t, g.n_logbook, logged + 1)
+	testing.expect_value(t, g.logbook[g.n_logbook - 1].kind, Log_Kind.Map)
+	// Sellers only offer pieces you lack, and none once every map is whole.
+	for _ in 0 ..< 200 {
+		make_map_offer(g)
+		if o := g.map_offer; o.wreck >= 0 {testing.expect(t, o.wreck != 1 && o.piece not_in g.wreck_state[o.wreck].pieces)}
+	}
+	for w in 0 ..< WRECKS {g.wreck_state[w].pieces = {0, 1, 2}}
+	for _ in 0 ..< 50 {
+		make_map_offer(g)
+		testing.expect_value(t, g.map_offer.wreck, -1)
+	}
+	// No alley, no seller.
+	g.wreck_state = {}
+	g.districts[0] -= {.Dark_Alley}
+	for _ in 0 ..< 50 {
+		make_map_offer(g)
+		testing.expect_value(t, g.map_offer.wreck, -1)
+	}
+}
+
+@(test)
+the_diving_bell :: proc(t: ^testing.T) {
+	g := new(Game)
+	defer free(g)
+	trading_post(g)
+	g.districts[0] += {.Shipyard}
+	do_cmd(g, .Back, 0)
+	do_cmd(g, .Open, int(Sub.Ship))
+	do_cmd(g, .Open, int(Sub.Fittings))
+	g.money = BELL_PRICE - 1
+	do_cmd(g, .Buy_Bell, 0)
+	testing.expect_value(t, g.bell, Bell.None)
+	g.money = BELL_PRICE + 10
+	do_cmd(g, .Buy_Bell, 0)
+	testing.expect_value(t, g.bell, Bell.Sound)
+	testing.expect_value(t, g.money, 10)
+	g.bell = .Damaged
+	g.money = 1000
+	do_cmd(g, .Buy_Bell, 0)
+	testing.expect_value(t, g.bell, Bell.Sound)
+	testing.expect_value(t, g.money, 1000 - BELL_MEND)
+	do_cmd(g, .Buy_Bell, 0) // sound already
+	testing.expect_value(t, g.money, 1000 - BELL_MEND)
+}
+
+// At sea beside wreck 0, its map whole.
+at_the_wreck :: proc(g: ^Game) {
+	open_sea(g)
+	g.wreck_state[0].pieces = {0, 1, 2}
+	g.wrecks[0].guarded = false
+	g.ship.x, g.ship.y = g.wrecks[0].x + 0.5, g.wrecks[0].y
+	g.rations = 1000
+}
+
+@(test)
+diving_on_a_wreck :: proc(t: ^testing.T) {
+	g := new(Game)
+	defer free(g)
+	at_the_wreck(g)
+	testing.expect(t, has_cmd(g, .Dive))
+	testing.expect(t, !has_cmd(g, .Steer_Wreck))
+	// No bell, no dive.
+	turn := g.turn
+	do_cmd(g, .Dive, 0)
+	testing.expect_value(t, g.turn, turn)
+	// The captain dives alone until it pays; each dive takes its turns.
+	g.n_crew = 1
+	g.crew[0].skills[.Spot] = 100
+	money := g.money
+	raised := false
+	for _ in 0 ..< 60 {
+		g.bell, g.health = .Sound, STAT_MAX
+		turn = g.turn
+		rep := dive(g)
+		testing.expect(t, rep.result != .None)
+		testing.expect_value(t, g.turn, turn + DIVE_TURNS)
+		if rep.result == .Treasure {
+			testing.expect_value(t, g.money, money + g.wrecks[0].chest)
+			testing.expect_value(t, g.cargo[.Pearls], rep.pearls)
+			testing.expect_value(t, g.cargo[.Coral], rep.coral)
+			testing.expect(t, rep.pearls == g.wrecks[0].pearls) // the hold had room
+			raised = true
+			break
+		}
+		if rep.result == .Drowned {testing.expect_value(t, g.health, STAT_MAX - CAPTAIN_DROWN_WOUND)}
+	}
+	testing.expect(t, raised)
+	testing.expect(t, g.wreck_state[0].salvaged && !wreck_known(g, 0))
+	testing.expect_value(t, g.logbook[g.n_logbook - 1].kind, Log_Kind.Treasure)
+	testing.expect(t, !has_cmd(g, .Dive))
+	g.bell = .Sound
+	testing.expect_value(t, dive(g).result, Dive_Result.None) // nothing left to raise
+}
+
+@(test)
+dives_wear_the_bell_and_drown_crew :: proc(t: ^testing.T) {
+	g := new(Game)
+	defer free(g)
+	worn, drowned := 0, 0
+	for seed in 0 ..< 300 {
+		at_the_wreck(g)
+		g.rng = rng_make(u64(seed))
+		g.bell = .Sound
+		for k in 1 ..= 2 {g.crew[k] = {name_seed = u32(100 + k), hp = 50}}
+		g.n_crew = 3
+		crew := g.n_crew
+		testing.expect(t, crew > 1)
+		k := diver(g)
+		testing.expect(t, k >= 1)
+		g.crew[k].skills[.Spot] = 0 // a poor diver: mostly failures
+		who := g.crew[k].name_seed
+		rep := dive(g)
+		if rep.worn {
+			worn += 1
+			testing.expect_value(t, g.bell, Bell.Damaged)
+		}
+		if rep.result == .Drowned {
+			drowned += 1
+			testing.expect_value(t, rep.who, who)
+			testing.expect_value(t, g.n_crew, crew - 1)
+		}
+	}
+	testing.expect(t, worn > 300 * BELL_WEAR / 200 && worn < 300 * BELL_WEAR * 2 / 100)
+	testing.expect(t, drowned > 0)
+	// A damaged bell cannot dive.
+	at_the_wreck(g)
+	g.bell = .Damaged
+	turn := g.turn
+	do_cmd(g, .Dive, 0)
+	testing.expect_value(t, g.turn, turn)
+}
+
+@(test)
+a_wreck_guardian :: proc(t: ^testing.T) {
+	g := new(Game)
+	defer free(g)
+	at_the_wreck(g)
+	g.wrecks[0].guarded = true
+	g.bell = .Sound
+	do_cmd(g, .Dive, 0)
+	testing.expect_value(t, g.sub, Sub.Encounter)
+	testing.expect_value(t, g.foe.kind, Foe_Kind.Monster)
+	testing.expect_value(t, g.foe.state, Foe_State.Close)
+	testing.expect_value(t, g.guardian, 1)
+	// Fleeing leaves it on guard.
+	end_encounter(g)
+	testing.expect_value(t, g.guardian, 0)
+	testing.expect(t, !g.wreck_state[0].beaten)
+	// Beaten, the wreck is open: the next dive goes down.
+	dive(g)
+	win_fight(g)
+	testing.expect(t, g.wreck_state[0].beaten)
+	testing.expect_value(t, g.foe.kind, Foe_Kind.None)
+	turn := g.turn
+	testing.expect(t, dive(g).result != .Guardian)
+	testing.expect_value(t, g.turn, turn + DIVE_TURNS)
+}
+
+@(test)
+steering_for_a_known_wreck :: proc(t: ^testing.T) {
+	g := new(Game)
+	defer free(g)
+	open_sea(g)
+	testing.expect(t, !has_cmd(g, .Steer_Wreck))
+	g.wreck_state[2].pieces = {0, 1, 2}
+	testing.expect(t, has_cmd(g, .Steer_Wreck))
+	do_cmd(g, .Steer_Wreck, 2)
+	testing.expect_value(t, g.wreck_course, 2)
+	d := wreck_distance(g, 2)
+	sail(g, 3)
+	testing.expect(t, wreck_distance(g, 2) < d)
+	// Close by, the course stops over the wreck, ready to dive.
+	g.rations = 1000
+	g.ship.x, g.ship.y = g.wrecks[2].x + 3, g.wrecks[2].y + 2
+	do_cmd(g, .Steer_Wreck, 2)
+	sail(g, 25)
+	testing.expect(t, wreck_distance(g, 2) <= WRECK_RANGE)
+	testing.expect_value(t, g.wreck_course, -1)
+	testing.expect(t, has_cmd(g, .Dive))
+	// Setting the heading yourself drops it.
+	g.ship.x, g.ship.y = g.wrecks[2].x + 3, g.wrecks[2].y + 2
+	do_cmd(g, .Steer_Wreck, 2)
+	do_cmd(g, .Set_Heading, 90)
+	testing.expect_value(t, g.wreck_course, -1)
+}
+
+@(test)
+treasure_round_trips :: proc(t: ^testing.T) {
+	g := new(Game)
+	defer free(g)
+	title(g, 12)
+	voyage(g)
+	g.wreck_state[0] = {pieces = {0, 2}}
+	g.wreck_state[1] = {pieces = {0, 1, 2}, beaten = true}
+	g.wreck_state[2] = {pieces = {0, 1, 2}, salvaged = true}
+	g.bell = .Damaged
+	g.map_offer = {wreck = 0, piece = 1, price = 177, fake = true, spotted = true}
+	g.wreck_course = 1
+	buf: [SAVE_SIZE]u8
+	save_encode(g, &buf)
+	h := new(Game)
+	defer free(h)
+	testing.expect_value(t, save_decode(h, buf[:]), Load_Error.None)
+	testing.expect(t, h.wreck_state == g.wreck_state)
+	testing.expect_value(t, h.bell, g.bell)
+	testing.expect(t, h.map_offer == g.map_offer)
+	testing.expect_value(t, h.wreck_course, 1)
+	// A guardian with no monster is refused.
+	bad := buf
+	bad[SAVE_V13_SIZE + WRECKS + 1] = 1
+	testing.expect_value(t, save_decode(h, bad[:]), Load_Error.Range)
+	bad = buf
+	bad[SAVE_V13_SIZE] = 32
+	testing.expect_value(t, save_decode(h, bad[:]), Load_Error.Range)
+}

@@ -9,8 +9,9 @@ import "core:math"
 
 COURSE_LOOKAHEAD :: 40 // path tiles considered when picking the straight run to steer for
 
-// The heading to steer now, and how far the straight run is, for a course to island i. ok is false when no way exists.
-steer :: proc(g: ^Game, i: int) -> (heading: int, run: f32, ok: bool) {
+// The heading to steer now, and how far the straight run is, for a course to island i (or, given wreck, to that wreck:
+// Phase 11). ok is false when no way exists.
+steer :: proc(g: ^Game, i: int, wreck := -1) -> (heading: int, run: f32, ok: bool) {
 	@(static) parent: [WORLD_SIZE * WORLD_SIZE]i32
 	@(static) queue: [WORLD_SIZE * WORLD_SIZE]i32
 	NONE :: -1
@@ -36,7 +37,7 @@ steer :: proc(g: ^Game, i: int) -> (heading: int, run: f32, ok: bool) {
 			cur := queue[head]
 			head += 1
 			cx, cy := int(cur) % WORLD_SIZE, int(cur) / WORLD_SIZE
-			if island_distance(g, i, f32(cx) + 0.5, f32(cy) + 0.5) <= 1.01 {
+			if wreck >= 0 ? (abs(f32(cx) + 0.5 - g.wrecks[wreck].x) < 0.01 && abs(f32(cy) + 0.5 - g.wrecks[wreck].y) < 0.01) : island_distance(g, i, f32(cx) + 0.5, f32(cy) + 0.5) <= 1.01 {
 				goal = cur
 				break
 			}

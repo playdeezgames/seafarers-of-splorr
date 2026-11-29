@@ -6,6 +6,17 @@ import "core:math"
 // world is rebuilt from the seed, so a new generator makes an old save describe a different sea). An older version is
 // refused with Load_Error.Version and the page says so.
 //
+// Version 14 (Phase 11, sunken treasure) is version 13 followed by:
+//  u8 x 3      each wreck: bits 0-2 the map pieces held, bit 3 salvaged, bit 4 its guardian beaten
+//  u8          the diving bell: 0 none, 1 sound, 2 damaged
+//  u8          the encounter is this wreck's guardian, plus one; 0 for none
+//  u8          the dark alley's map seller: the wreck, 255 for none
+//  u8          and the piece
+//  u16         and the price
+//  u8          bit 0 a forgery, bit 1 spotted
+//  u8          the wreck a course is set for, 255 for none
+// Older versions load with no pieces, no bell and no seller.
+//
 // Version 13 (Phase 10, island life) is version 12 followed by:
 //  i8 x 40     each island's regard for you
 //  u64         businesses owned, bit i for island i
@@ -96,7 +107,7 @@ import "core:math"
 // 34  u8     speed (percent)
 // 35  u8     docked island, 255 at sea
 // 36  u64    charted islands, bit i for island i
-SAVE_VERSION :: 13
+SAVE_VERSION :: 14
 SAVE_V4_SIZE :: 82 + ISLAND_MAX * len(Commodity) * 4
 SAVE_V5_SIZE :: SAVE_V4_SIZE + 2 * (1 + 12 * 3) + 1 + 2
 SAVE_V6_SIZE :: SAVE_V5_SIZE + ISLAND_MAX * (2 + 2 * LAND_GOODS)
@@ -111,7 +122,8 @@ SAVE_V10_SIZE :: SAVE_V9_SIZE + 4 + 2 + 1 + 2 * SEA_GOODS
 STORM_BYTES :: 12
 SAVE_V11_SIZE :: SAVE_V10_SIZE + 8 + 2 + 1 + 1 + STORMS_MAX * STORM_BYTES + 2
 SAVE_V12_SIZE :: SAVE_V11_SIZE + 2
-SAVE_SIZE :: SAVE_V12_SIZE + ISLAND_MAX + 8 + 2 * ISLAND_MAX + 2 * len(Demigod) + 1 + 2 * len(Plight) + 4
+SAVE_V13_SIZE :: SAVE_V12_SIZE + ISLAND_MAX + 8 + 2 * ISLAND_MAX + 2 * len(Demigod) + 1 + 2 * len(Plight) + 4
+SAVE_SIZE :: SAVE_V13_SIZE + WRECKS + 1 + 1 + 5 + 1
 NOT_SEEN :: 0xFFFF
 PRICE_MAX :: 60_000
 SAVE_V3_SIZE :: 58
@@ -235,6 +247,23 @@ save_encode :: proc(g: ^Game, buf: ^[SAVE_SIZE]u8) {
 	for p in Plight {put_u16(buf[at13 + 2 * int(p):], u16(g.plight[p]))}
 	at13 += 2 * len(Plight)
 	put_u32(buf[at13:], u32(g.age_days))
+	at14 := SAVE_V13_SIZE
+	for w in 0 ..< WRECKS {
+		st := g.wreck_state[w]
+		b := transmute(u8)st.pieces
+		if st.salvaged {b |= 8}
+		if st.beaten {b |= 16}
+		buf[at14 + w] = b
+	}
+	at14 += WRECKS
+	buf[at14] = u8(g.bell)
+	buf[at14 + 1] = u8(g.guardian)
+	o := g.map_offer
+	buf[at14 + 2] = o.wreck < 0 ? 255 : u8(o.wreck)
+	buf[at14 + 3] = u8(o.piece)
+	put_u16(buf[at14 + 4:], u16(o.price))
+	buf[at14 + 6] = (o.fake ? 1 : 0) | (o.spotted ? 2 : 0)
+	buf[at14 + 7] = g.wreck_course < 0 ? 255 : u8(g.wreck_course)
 	at := 82
 	for i in 0 ..< ISLAND_MAX {
 		for c in Commodity {
@@ -251,7 +280,7 @@ save_decode :: proc(g: ^Game, data: []u8) -> Load_Error {
 	if data[0] != 'S' || data[1] != 'O' || data[2] != 'S' {return .Magic}
 	version := data[3]
 	if version < 2 || version > SAVE_VERSION {return .Version} // before the size: versions differ in size
-	sizes := [14]int{0, 0, SAVE_V2_SIZE, SAVE_V3_SIZE, SAVE_V4_SIZE, SAVE_V5_SIZE, SAVE_V6_SIZE, SAVE_V7_SIZE, SAVE_V8_SIZE, SAVE_V9_SIZE, SAVE_V10_SIZE, SAVE_V11_SIZE, SAVE_V12_SIZE, SAVE_SIZE}
+	sizes := [15]int{0, 0, SAVE_V2_SIZE, SAVE_V3_SIZE, SAVE_V4_SIZE, SAVE_V5_SIZE, SAVE_V6_SIZE, SAVE_V7_SIZE, SAVE_V8_SIZE, SAVE_V9_SIZE, SAVE_V10_SIZE, SAVE_V11_SIZE, SAVE_V12_SIZE, SAVE_V13_SIZE, SAVE_SIZE}
 	if len(data) != sizes[version] {return .Size}
 	turn := get_u32(data[20:])
 	turn_saved := turn
@@ -498,6 +527,35 @@ save_decode :: proc(g: ^Game, data: []u8) -> Load_Error {
 		at += 2 * len(Plight)
 		t.age_days = int(get_u32(data[at:]))
 		if t.age_days > 150 * YEAR_TURNS {return .Range}
+	}
+	t.map_offer = {wreck = -1}
+	if version >= 14 {
+		at := SAVE_V13_SIZE
+		for w in 0 ..< WRECKS {
+			b := data[at + w]
+			if b >= 32 {return .Range}
+			t.wreck_state[w] = {pieces = transmute(bit_set[0 ..< PIECES; u8])(b & 7), salvaged = b & 8 != 0, beaten = b & 16 != 0}
+		}
+		at += WRECKS
+		if data[at] > u8(max(Bell)) {return .Range}
+		t.bell = Bell(data[at])
+		t.guardian = int(data[at + 1])
+		if t.guardian > WRECKS || (t.guardian > 0 && t.foe.kind != .Monster) {return .Range}
+		if data[at + 2] != 255 {
+			o := Map_Offer {
+				wreck   = int(data[at + 2]),
+				piece   = int(data[at + 3]),
+				price   = int(get_u16(data[at + 4:])),
+				fake    = data[at + 6] & 1 != 0,
+				spotted = data[at + 6] & 2 != 0,
+			}
+			if o.wreck >= WRECKS || o.piece >= PIECES || data[at + 6] > 3 || t.docked == NO_ISLAND {return .Range}
+			t.map_offer = o
+		}
+		if data[at + 7] != 255 {
+			t.wreck_course = int(data[at + 7])
+			if t.wreck_course >= WRECKS || !wreck_known(t, t.wreck_course) || t.course != NO_ISLAND {return .Range}
+		}
 	}
 	if hold_used(t) > hold_tons(t) {return .Range} // after the ship and the cargo are both read
 	t.rng.state = get_u64(data[12:])

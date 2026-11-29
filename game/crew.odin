@@ -393,6 +393,8 @@ Log_Kind :: enum u8 {
 	Victory, // value: Foe_Kind
 	Robbed, // value: money taken
 	Trained, // value: a member's name seed
+	Map, // value: wreck (Phase 11)
+	Treasure, // value: the chest's money
 }
 
 Log_Entry :: struct {
@@ -461,6 +463,10 @@ logbook_text :: proc(g: ^Game, e: Log_Entry, buf: []u8) -> string {
 		return fmt.bprintf(buf, "%d: Robbed of %d.", e.turn, e.value)
 	case .Trained:
 		return fmt.bprintf(buf, "%d: %s trained at %s.", e.turn, who, at)
+	case .Map:
+		return fmt.bprintf(buf, "%d: Wreck %d's map whole, %s.", e.turn, e.value + 1, at)
+	case .Treasure:
+		return fmt.bprintf(buf, "%d: Raised a treasure: %d.", e.turn, e.value)
 	}
 	return ""
 }

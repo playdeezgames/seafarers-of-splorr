@@ -96,6 +96,7 @@ begin_encounter :: proc(g: ^Game, kind: Foe_Kind) {
 end_encounter :: proc(g: ^Game) {
 	g.foe = {}
 	g.battle = {}
+	g.guardian = 0
 	if g.screen == .Sea {g.sub = .None}
 	g.cursor = 0
 }
@@ -182,6 +183,10 @@ win_fight :: proc(g: ^Game) {
 		salvage := 50 + rng_below(&g.rng, 101)
 		g.money = min(g.money + salvage, MONEY_MAX)
 		logf(g, "Monster slain! Salvage %d.", salvage)
+		if g.guardian > 0 {
+			logf(g, "The wreck lies open below.")
+			guardian_beaten(g)
+		}
 		note(g, .Victory, NO_ISLAND, int(Foe_Kind.Monster))
 	case .Whale:
 		n := stow(g, .Whale_Oil, 4 + rng_below(&g.rng, 5))

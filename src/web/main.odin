@@ -167,6 +167,7 @@ step :: proc(dt: f64, c: runtime.Context) -> bool {
 // BOX, centred in the larger one; the full panels (log, cargo, price book) and the HUD use the whole area.
 SEA_SCALE :: f32(2)
 BOX :: f32(game.PANEL_X / 4)
+BOX_W :: f32(game.PANEL_X / 2) // the box is 240 square
 
 sea_view :: proc() {set_view(SEA_SCALE, 0, 0)}
 box_view :: proc() {set_view(1, BOX, BOX)}
@@ -178,6 +179,7 @@ draw :: proc(g: ^game.Game) {
 		sea_view()
 		draw_chart(g)
 		plain_view()
+		draw_island_names(g, 0, 0, 2 * SEA_SCALE)
 	} else if g.screen == .Docked && g.sub == .Alley {
 		fill_rect(0, 0, game.PANEL_X, game.LOGICAL_H, FELT, 1)
 		box_view()
@@ -201,6 +203,8 @@ draw :: proc(g: ^game.Game) {
 		sea_view()
 		draw_sea(g)
 		plain_view()
+		half := f32(game.VIEW_TILES) / 2
+		draw_island_names(g, g.ship.x - half, g.ship.y - half, f32(game.TILE) * SEA_SCALE)
 		if g.screen == .Sea || g.screen == .Docked {draw_hud(g)}
 		box_view()
 		if g.screen == .Docked && (g.sub == .Offer || g.sub == .Carried_Detail) {draw_letter(g)}
@@ -293,7 +297,47 @@ draw_sea :: proc(g: ^game.Game) {
 			}
 		}
 	}
+	// Known wrecks: a red cross on the water (Phase 11).
+	for w in 0 ..< game.WRECKS {
+		if !game.wreck_known(g, w) {continue}
+		px := math.round((g.wrecks[w].x - fx) * T)
+		py := math.round((g.wrecks[w].y - fy) * T)
+		if px < -T || py < -T || px > (f32(game.VIEW_TILES) + 1) * T || py > (f32(game.VIEW_TILES) + 1) * T {continue}
+		draw_cross(px, py, 3, RED)
+	}
 	draw_ship(half * T, half * T, f32(g.ship.heading))
+}
+
+draw_cross :: proc(x, y, r: f32, colour: u32) {
+	n := int(r)
+	for k in -n ..= n {
+		d := f32(k)
+		fill_rect(x + d - 0.5, y + d - 0.5, 1, 1, colour, 1)
+		fill_rect(x + d - 0.5, y - d - 0.5, 1, 1, colour, 1)
+	}
+}
+
+// Island names over the charted islands (the user's request, November 29, 2026), "????" until you have docked there.
+// (x0, y0) is the world tile at the screen's top left and ppt the screen pixels a tile, in the plain view.
+draw_island_names :: proc(g: ^game.Game, x0, y0, ppt: f32) {
+	for i in 0 ..< g.n_islands {
+		is := g.islands[i]
+		if !is.charted {continue}
+		lo, hi, top := f32(1e9), f32(-1e9), f32(1e9)
+		for ty in is.y - game.ISLAND_REACH ..= is.y + game.ISLAND_REACH + 1 {
+			for tx in is.x - game.ISLAND_REACH ..= is.x + game.ISLAND_REACH + 1 {
+				if game.land_at(g, tx, ty) != i {continue}
+				lo, hi, top = min(lo, f32(tx)), max(hi, f32(tx) + 1), min(top, f32(ty))
+			}
+		}
+		if lo > hi {continue}
+		cx := math.round(((lo + hi) / 2 - x0) * ppt)
+		y := math.round((top - y0) * ppt) - 3
+		if cx < -40 || cx > game.PANEL_X + 40 || y < 10 || y > game.LOGICAL_H + 10 {continue}
+		name := g.seen[i].turn == game.NEVER_SEEN ? "????" : game.island_name(g, i)
+		draw_text(cx + 1, y + 1, name, 0x000000, 1, true)
+		draw_text(cx, y, name, game.is_destination(g, i) ? GOLD : WHITE, 1, true)
+	}
 }
 
 // The whole world at two pixels a tile: charted land, the ship and its view.
@@ -316,6 +360,9 @@ draw_chart :: proc(g: ^game.Game) {
 				if game.storm_at(g, f32(tx) + 0.5, f32(ty) + 0.5) == k {fill_rect(f32(tx) * S, f32(ty) * S, S, S, STORM, 0.7)}
 			}
 		}
+	}
+	for w in 0 ..< game.WRECKS {
+		if game.wreck_known(g, w) {draw_cross(math.round(g.wrecks[w].x * S), math.round(g.wrecks[w].y * S), 2, RED)}
 	}
 	sx, sy := g.ship.x * S, g.ship.y * S
 	r := game.view_distance(g) * S
@@ -392,12 +439,23 @@ draw_cargo :: proc(g: ^game.Game, y0: f32) {
 	y = min(y, game.LOGICAL_H - 2 * f32(game.LINE)) + f32(game.LINE)
 	draw_text(8, y, fmt.bprintf(buf[:], "Rations %d", g.rations), DIM, 1, false)
 	if total > 0 {draw_text(104, y, fmt.bprintf(buf[:], "Worth %d at base", total), DIM, 1, false)}
+	// Treasure maps (Phase 11): pieces held of each wreck's.
+	n := 0
+	for w in 0 ..< game.WRECKS {n += card(g.wreck_state[w].pieces)}
+	if n > 0 {
+		at := 0
+		at += copy(buf[at:], "Maps:")
+		for w in 0 ..< game.WRECKS {
+			st := g.wreck_state[w]
+			at += len(st.salvaged ? fmt.bprintf(buf[at:], " raised") : fmt.bprintf(buf[at:], " %d/%d", card(st.pieces), game.PIECES))
+		}
+		draw_text(300, y, string(buf[:at]), GOLD, 1, false)
+	}
 }
 
 // The dark alley's table: the two cards up, the third once the bet is in, and the rule.
 draw_alley :: proc(g: ^game.Game) {
-	fill_rect(0, 0, game.PANEL_X, game.LOGICAL_H, FELT, 1)
-	draw_text(game.PANEL_X / 2, 18, "THE DARK ALLEY", GOLD, 1, true)
+	draw_text(BOX_W / 2, 18, "THE DARK ALLEY", GOLD, 1, true)
 	CW :: 66
 	xs := [3]f32{10, 87, 164}
 	for k in 0 ..< 3 {
@@ -408,18 +466,18 @@ draw_alley :: proc(g: ^game.Game) {
 	y := f32(140)
 	switch g.hand_state {
 	case .None:
-		draw_text(game.PANEL_X / 2, y, fmt.bprintf(buf[:], "Ante %d to deal.", g.stakes[g.docked]), WHITE, 1, true)
+		draw_text(BOX_W / 2, y, fmt.bprintf(buf[:], "Ante %d to deal.", g.stakes[g.docked]), WHITE, 1, true)
 	case .Dealt:
 		if game.is_pair(g.hand[0], g.hand[1]) {
-			draw_text(game.PANEL_X / 2, y, "A pair: any bet loses.", LATE_LIGHT, 1, true)
+			draw_text(BOX_W / 2, y, "A pair: any bet loses.", LATE_LIGHT, 1, true)
 		} else {
-			draw_text(game.PANEL_X / 2, y, "Bet, or fold and lose the ante.", WHITE, 1, true)
+			draw_text(BOX_W / 2, y, "Bet, or fold and lose the ante.", WHITE, 1, true)
 		}
 	case .Shown:
 		if g.hand_won {
-			draw_text(game.PANEL_X / 2, y, fmt.bprintf(buf[:], "Between! You win %d.", g.bet), GOLD, 1, true)
+			draw_text(BOX_W / 2, y, fmt.bprintf(buf[:], "Between! You win %d.", g.bet), GOLD, 1, true)
 		} else {
-			draw_text(game.PANEL_X / 2, y, fmt.bprintf(buf[:], "Not between. You lose %d.", g.bet), LATE_LIGHT, 1, true)
+			draw_text(BOX_W / 2, y, fmt.bprintf(buf[:], "Not between. You lose %d.", g.bet), LATE_LIGHT, 1, true)
 		}
 	}
 	draw_text(8, 186, "Win if the third card falls", DIM, 1, false)
@@ -675,7 +733,7 @@ draw_ships :: proc(g: ^game.Game) {
 }
 
 draw_fittings :: proc(g: ^game.Game) {
-	X, Y, W, H :: 8, 50, 224, 132
+	X, Y, W, H :: 8, 40, 224, 160
 	fill_rect(X, Y, W, H, PANEL, 0.94)
 	fill_rect(X, Y, W, 1, EDGE, 1)
 	WHAT := [game.Fitting]string {
@@ -690,6 +748,8 @@ draw_fittings :: proc(g: ^game.Game) {
 		draw_text(X + 6, y + 13, WHAT[f], DIM, 1, false)
 		y += 30
 	}
+	draw_text(X + 6, y, "Diving bell", g.bell == .Sound ? GOLD : (g.bell == .Damaged ? RED : WHITE), 1, false)
+	draw_text(X + 6, y + 13, g.bell == .Damaged ? "Damaged: mend it to dive." : "For diving on wrecks.", DIM, 1, false)
 }
 
 // A passenger asking for passage, or one aboard.
@@ -888,8 +948,15 @@ draw_panel :: proc(g: ^game.Game) {
 			draw_text(tx, 42, fmt.bprintf(buf[:], "Delivered %d so far", g.deliveries_made), DIM, 1, false)
 		case .Alley:
 			draw_text(tx, 14, "Dark alley", GOLD, 1, false)
-			draw_text(tx, 28, fmt.bprintf(buf[:], "Stakes %d", g.stakes[g.docked]), WHITE, 1, false)
-			draw_text(tx, 42, fmt.bprintf(buf[:], "Money %d", g.money), DIM, 1, false)
+			draw_text(tx, 28, fmt.bprintf(buf[:], "Stakes %d; money %d", g.stakes[g.docked], g.money), WHITE, 1, false)
+			o := g.map_offer
+			if o.wreck < 0 {
+				draw_text(tx, 42, "No maps for sale today", DIM, 1, false)
+			} else if o.spotted {
+				draw_text(tx, 42, fmt.bprintf(buf[:], "A wreck %d map piece: forged!", o.wreck + 1), RED, 1, false)
+			} else {
+				draw_text(tx, 42, fmt.bprintf(buf[:], "A wreck %d map piece, %d", o.wreck + 1, o.price), GOLD, 1, false)
+			}
 		case .Business:
 			i := g.docked
 			good := g.business_good[i]
@@ -963,7 +1030,9 @@ draw_panel :: proc(g: ^game.Game) {
 			draw_text(tx, 28, "The chart", GOLD, 1, false)
 			draw_text(tx, 42, fmt.bprintf(buf[:], "%d of %d islands", n, g.n_islands), DIM, 1, false)
 		} else {
-			if g.course != game.NO_ISLAND {
+			if g.wreck_course >= 0 {
+				draw_text(tx, 28, fmt.bprintf(buf[:], "For wreck %d, %03d %s", g.wreck_course + 1, g.ship.heading, game.compass(g.ship.heading)), GOLD, 1, false)
+			} else if g.course != game.NO_ISLAND {
 				draw_text(tx, 28, fmt.bprintf(buf[:], "For %s, %03d %s", game.island_name(g, g.course), g.ship.heading, game.compass(g.ship.heading)), GOLD, 1, false)
 			} else {
 				draw_text(tx, 28, fmt.bprintf(buf[:], "Heading %03d %s", g.ship.heading, game.compass(g.ship.heading)), WHITE, 1, false)

@@ -156,6 +156,10 @@ Cmd :: enum u8 {
 	Sell_Business,
 	Collect,
 	Act, // arg: Act, for the battle's current actor
+	Buy_Piece, // the dark alley's map piece (Phase 11)
+	Buy_Bell, // a diving bell, or mending it, at a shipyard
+	Dive,
+	Steer_Wreck, // arg: wreck
 }
 
 HEAD_FOR_PAGE :: MENU_MAX - 2 // islands a page when they do not all fit: leaves room for More and Back
@@ -223,6 +227,12 @@ Game :: struct {
 	favoured:   bit_set[Demigod], // reached FAVOURED: let favour fall to nothing and they curse you
 	plight:     [Plight]int, // turns left of each blessing and curse
 	age_days:   int, // the captain's age in turns (a year is YEAR_TURNS)
+	wrecks:     [WRECKS]Wreck, // from the seed (Phase 11)
+	wreck_state: [WRECKS]Wreck_State,
+	map_offer:  Map_Offer, // the dark alley's map seller
+	bell:       Bell,
+	guardian:   int, // the encounter is wreck guardian-1's guardian; 0 for none
+	wreck_course: int, // the wreck a course is set for, or -1
 	offers:     [OFFERS_MAX]Delivery, // at the docked island's delivery service
 	n_offers:   int,
 	carried:    [CARRY_MAX]Delivery,
@@ -306,6 +316,7 @@ start_world :: proc(g: ^Game, seed: u64) {
 	generate_beaches(g)
 	generate_businesses(g)
 	generate_temples(g)
+	generate_wrecks(g)
 	generate_stakes(g)
 	g.hand_state = .None
 	for i in 0 ..< ISLAND_MAX {g.seen[i] = {turn = NEVER_SEEN}}
@@ -328,6 +339,8 @@ start_world :: proc(g: ^Game, seed: u64) {
 	g.owned, g.stockpile = {}, {}
 	g.favour, g.favoured, g.plight = {}, {}, {}
 	start_age(g)
+	g.wreck_state, g.bell, g.guardian, g.wreck_course = {}, .None, 0, -1
+	g.map_offer = {wreck = -1}
 	g.n_candidates, g.n_logbook, g.wage_turns, g.log_page = 0, 0, 0, 0
 	if g.n_islands > 0 {
 		if x, y, ok := mooring(g, 0); ok {
@@ -447,6 +460,7 @@ menu :: proc(g: ^Game) -> (m: Menu) {
 				add(g, &m, "Fold", .Fold)
 			} else {
 				addf(g, &m, .Deal, 0, g.hand_state == .Shown ? "Deal again (ante %d)" : "Deal (ante %d)", stake)
+				if can_buy_piece(g) {addf(g, &m, .Buy_Piece, 0, "Buy the map piece, %d", g.map_offer.price)}
 				add(g, &m, "Back", .Back)
 			}
 			return
@@ -515,6 +529,13 @@ menu :: proc(g: ^Game) -> (m: Menu) {
 			if any_charted(g) {add(g, &m, "Head for", .Open, int(Sub.Head_For))}
 			near: [ISLAND_MAX]int
 			if dockable(g, near[:]) > 0 {add(g, &m, "Dock", .Dock, NO_ISLAND)}
+			if _, here := wreck_here(g); here {
+				add(g, &m, "Dive on the wreck", .Dive)
+			} else {
+				for w in 0 ..< WRECKS {
+					if wreck_known(g, w) {addf(g, &m, .Steer_Wreck, w, "Steer for wreck %d, %d %s", w + 1, int(math.round(wreck_distance(g, w))), compass(wreck_bearing(g, w)))}
+				}
+			}
 			add(g, &m, "Chart", .Open, int(Sub.Chart))
 			add(g, &m, "Crew", .Open, int(Sub.Crew))
 			add(g, &m, "Cargo", .Open, int(Sub.Cargo))
@@ -664,6 +685,11 @@ ship_menu :: proc(g: ^Game, m: ^Menu) {
 			} else {
 				put(m, .Fit, int(f), text(g, m, "%s, %d (%d/%d)", info.short, info.price, g.fitted[f], info.most))
 			}
+		}
+		switch g.bell {
+		case .None: put(m, .Buy_Bell, 0, text(g, m, "Diving bell, %d", BELL_PRICE))
+		case .Sound: put(m, .Buy_Bell, 0, "Diving bell: fitted")
+		case .Damaged: put(m, .Buy_Bell, 0, text(g, m, "Mend the diving bell, %d", BELL_MEND))
 		}
 	case .Fare:
 		if g.pick < g.n_fare_offers {put(m, .Take_Fare, 0, "Take aboard")}
@@ -1160,6 +1186,7 @@ do_cmd :: proc(g: ^Game, cmd: Cmd, arg: int) {
 	case .Head_For:
 		if arg < 0 || arg >= g.n_islands || !g.islands[arg].charted {return}
 		open(g, .None)
+		g.wreck_course = -1
 		g.course = arg
 		if arrived(g) {
 			g.course = NO_ISLAND
@@ -1197,7 +1224,7 @@ do_cmd :: proc(g: ^Game, cmd: Cmd, arg: int) {
 			return
 		}
 		g.docked = target
-		g.course = NO_ISLAND
+		g.course, g.wreck_course = NO_ISLAND, -1
 		g.screen = .Docked
 		open(g, .None)
 		sound(g, .Dock)
@@ -1224,6 +1251,7 @@ do_cmd :: proc(g: ^Game, cmd: Cmd, arg: int) {
 		make_offers(g)
 		make_candidates(g)
 		make_fare_offers(g)
+		make_map_offer(g)
 		record_prices(g)
 		g.vendor_stock = VENDOR_STOCK
 		g.want_save = true
@@ -1422,13 +1450,97 @@ do_cmd :: proc(g: ^Game, cmd: Cmd, arg: int) {
 		g.cursor = 0
 	case .Book_Step:
 		g.book_good = Good((int(g.book_good) + LAND_GOODS + (arg < 0 ? -1 : 1)) % LAND_GOODS)
+	case .Buy_Piece:
+		if g.sub != .Alley || g.hand_state == .Dealt {return}
+		w := g.map_offer.wreck
+		switch buy_piece(g) {
+		case .None:
+			sound(g, .Deny)
+			return
+		case .Fake:
+			sound(g, .Bust)
+			logf(g, "The ink smears: a forgery!")
+		case .Piece:
+			sound(g, .Coins)
+			logf(g, "A piece of wreck %d's map: %d of %d.", w + 1, card(g.wreck_state[w].pieces), PIECES)
+		case .Whole:
+			sound(g, .Win)
+			logf(g, "Wreck %d's map is whole!", w + 1)
+			logf(g, "It lies %d leagues %s.", int(math.round(wreck_distance(g, w))), compass(wreck_bearing(g, w)))
+		}
+		g.cursor = 0
+		g.want_save = true
+	case .Buy_Bell:
+		if g.sub != .Fittings {return}
+		was := g.bell
+		if buy_bell(g) == 0 {
+			sound(g, .Deny)
+			logf(g, g.bell == .Sound ? "Your bell is sound." : "Not enough money.")
+			return
+		}
+		sound(g, .Coins)
+		logf(g, was == .None ? "Fitted: a diving bell." : "The diving bell is mended.")
+		g.want_save = true
+	case .Steer_Wreck:
+		if g.screen != .Sea || arg < 0 || arg >= WRECKS || !wreck_known(g, arg) {return}
+		drop_course(g)
+		h, _, ok := steer(g, NO_ISLAND, arg)
+		if !ok {
+			sound(g, .Deny)
+			logf(g, "No way to wreck %d.", arg + 1)
+			return
+		}
+		g.wreck_course = arg
+		g.ship.heading = h
+		if g.ship.speed == 0 {g.ship.speed = 100}
+		logf(g, "Course for wreck %d.", arg + 1)
+		g.want_save = true
+	case .Dive:
+		if g.screen != .Sea || g.sub != .None {return}
+		if _, here := wreck_here(g); !here {return}
+		if g.bell != .Sound {
+			sound(g, .Deny)
+			logf(g, g.bell == .None ? "You need a diving bell." : "The diving bell needs mending.")
+			return
+		}
+		rep := dive(g)
+		report_spoiled(g)
+		nb: [NAME_LEN]u8
+		who := rep.who == 0 ? "You" : member_name(Member{name_seed = rep.who}, nb[:])
+		switch rep.result {
+		case .None:
+			sound(g, .Deny)
+			return
+		case .Guardian:
+			sound(g, .Sighted)
+			logf(g, "A guardian rises from the wreck!")
+		case .Treasure:
+			sound(g, .Win)
+			logf(g, "Treasure! %d in gold,", rep.chest)
+			logf(g, "%d pearls and %d coral.", rep.pearls, rep.coral)
+		case .Failed:
+			if g.screen == .Sea {
+				sound(g, .Bell)
+				logf(g, "%s found nothing this time.", who)
+			}
+		case .Drowned:
+			sound(g, .Lose)
+			if rep.who == 0 {
+				if g.screen == .Sea {logf(g, "You nearly drown!")}
+			} else {
+				logf(g, "%s drowns in the wreck!", who)
+			}
+		}
+		if rep.worn && g.screen == .Sea {logf(g, "The diving bell is damaged.")}
+		g.want_save = true
 	case .Undock:
 		if g.docked != NO_ISLAND {logf(g, "Cast off from %s.", island_name(g, g.docked))}
 		g.docked = NO_ISLAND
-		g.course = NO_ISLAND
+		g.course, g.wreck_course = NO_ISLAND, -1
 		g.n_offers = 0 // offers stay at the island
 		g.n_candidates = 0 // and so do the sailors at the tavern
 		g.n_fare_offers = 0 // and the travellers
+		g.map_offer = {wreck = -1} // and the map seller
 		g.screen = .Sea
 		open(g, .None)
 		g.want_save = true
@@ -1446,6 +1558,10 @@ drop_course :: proc(g: ^Game) {
 	if g.course != NO_ISLAND {
 		logf(g, "Course for %s dropped.", island_name(g, g.course))
 		g.course = NO_ISLAND
+	}
+	if g.wreck_course >= 0 {
+		logf(g, "Course for wreck %d dropped.", g.wreck_course + 1)
+		g.wreck_course = -1
 	}
 }
 
@@ -1468,6 +1584,16 @@ sail :: proc(g: ^Game, turns: int) {
 			}
 			g.ship.heading = h
 			step = min(step, max(run, 0.05)) // never past the point steered for
+		} else if g.wreck_course >= 0 && g.ship.speed > 0 {
+			h, run, ok := steer(g, NO_ISLAND, g.wreck_course)
+			if !ok {
+				sound(g, .Deny)
+				logf(g, "No way to wreck %d.", g.wreck_course + 1)
+				g.wreck_course = -1
+				return
+			}
+			g.ship.heading = h
+			step = min(step, max(run, 0.05))
 		}
 		rad := f32(g.ship.heading) * math.PI / 180
 		nx := g.ship.x + math.sin(rad) * step
@@ -1487,15 +1613,22 @@ sail :: proc(g: ^Game, turns: int) {
 		if s := look(g); s != NO_ISLAND {
 			sound(g, .Sighted)
 			logf(g, "Sighted %s!", island_name(g, s))
-			if g.course == NO_ISLAND {return}
+			if g.course == NO_ISLAND && g.wreck_course < 0 {return}
 		}
 		if k := look_storms(g); k >= 0 {
 			sound(g, .Sighted)
 			logf(g, "A storm to the %s!", compass(storm_bearing(g, k)))
-			if g.course == NO_ISLAND {return}
+			if g.course == NO_ISLAND && g.wreck_course < 0 {return}
 		}
 		if !was_in_storm && in_storm(g) {
 			logf(g, "Into the storm!")
+			return
+		}
+		if g.wreck_course >= 0 && wreck_distance(g, g.wreck_course) <= WRECK_RANGE {
+			sound(g, .Bell)
+			logf(g, "Over wreck %d.", g.wreck_course + 1)
+			g.wreck_course = -1
+			open(g, .None) // so Dive is on the menu
 			return
 		}
 		if g.course != NO_ISLAND && arrived(g) {
