@@ -24,8 +24,8 @@ Ship_Info :: struct {
 
 SHIPS := [Ship_Type]Ship_Info {
 	.Sloop = {"Sloop", 50, 100, 1.0, 600},
-	.Junk  = {"Junk", 60, 120, 1.25, 1500},
-	.Brig  = {"Brig", 100, 200, 0.9, 3000},
+	.Junk  = {"Junk", 60, 120, 1.25, 1000}, // 1500 and 3000 until the third QA pass (November 30, 2026): about 30% off
+	.Brig  = {"Brig", 100, 200, 0.9, 2100},
 }
 
 Fitting :: enum u8 {
@@ -43,10 +43,10 @@ Fitting_Info :: struct {
 }
 
 FITTINGS := [Fitting]Fitting_Info {
-	.Extra_Hold = {"Extra hold", "Extra hold", 400, 2},
-	.Copper     = {"Copper sheathing", "Copper", 600, 1},
-	.Cabin      = {"Passenger cabin", "Cabin", 300, 3},
-	.Timbers    = {"Stout timbers", "Timbers", 500, 1},
+	.Extra_Hold = {"Extra hold", "Extra hold", 280, 2}, // 400, 600, 300 and 500 until the third QA pass
+	.Copper     = {"Copper sheathing", "Copper", 420, 1},
+	.Cabin      = {"Passenger cabin", "Cabin", 200, 3},
+	.Timbers    = {"Stout timbers", "Timbers", 350, 1},
 }
 
 EXTRA_HOLD_TONS :: 25
@@ -155,7 +155,7 @@ make_fare_offers :: proc(g: ^Game) {
 			name_seed = new_name_seed(&g.rng),
 			from      = i,
 			to        = to,
-			fare      = 20 + 2 * d + rng_below(&g.rng, 2 * d + 1),
+			fare      = 2 * (20 + 2 * d + rng_below(&g.rng, 2 * d + 1)), // doubled in the third QA pass
 			due       = g.turn + DEADLINE_FACTOR * d,
 		}
 		g.n_fare_offers += 1

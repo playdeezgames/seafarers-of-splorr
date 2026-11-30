@@ -21,8 +21,8 @@
   Keys: arrows or W/S, Enter, Esc, 1 to 9, M to mute.<br>
   <span class="ll-only" hidden><a href="#" id="feedback-link">Send feedback</a> · </span><a href="https://thegrumpygamedev.itch.io/">itch.io</a> · <a href="https://playdeezgames.github.io/oeuvre-of-splorr/">more games</a>
 </footer>
-<script type="text/javascript" src="odin.js?v=09b8bd8-1795954846"></script>
-<script src="lootlocker.js?v=09b8bd8-1795954846"></script>
+<script type="text/javascript" src="odin.js?v=6f79a31-1796035911"></script>
+<script src="lootlocker.js?v=6f79a31-1796035911"></script>
 <script>
   // Feedback through the shared SPLORR!! LootLocker kit (splorr/Tech/LootLocker.md in the vault): LootLocker game
   // 109153 "Seafarers of SPLORR!!" (November 29, 2026), Game feedback categories Suggestion, Bug, Other. The link shows
@@ -60,12 +60,12 @@
   fit();
 
   const tiles = new Image();
-  tiles.src = "natural.png?v=09b8bd8-1795954846"; // Bountiful Bits Natural, coloured, no background: 10 by 10 tiles, no gaps
+  tiles.src = "natural.png?v=6f79a31-1796035911"; // Bountiful Bits Natural, coloured, no background: 10 by 10 tiles, no gaps
 
   // Bitmap font: m6x11, ASCII 32..126 in a 16x6 grid of 10x14 cells, 11 rows above the baseline.
   const FONT_W = 10, FONT_H = 14, FONT_BASE = 11;
   const font = new Image();
-  font.src = "font.png?v=09b8bd8-1795954846";
+  font.src = "font.png?v=6f79a31-1796035911";
   const fontAdvance = [];
   const fontTinted = new Map();
   font.onload = () => {
@@ -258,8 +258,8 @@
   };
   requestAnimationFrame(pollPad);
 
-  // 09b8bd8-1795954846 is stamped by tools/build.sh so a new build is never mixed with cached old files.
-  odin.runWasm("game.wasm?v=09b8bd8-1795954846", null, {
+  // 6f79a31-1796035911 is stamped by tools/build.sh so a new build is never mixed with cached old files.
+  odin.runWasm("game.wasm?v=6f79a31-1796035911", null, {
     canvas: {
       fill_rect: (x, y, w, h, rgb, alpha) => {
         ctx.globalAlpha = alpha; ctx.fillStyle = css(rgb); ctx.fillRect(x, y, w, h); ctx.globalAlpha = 1;

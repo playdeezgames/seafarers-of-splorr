@@ -157,6 +157,7 @@ Cmd :: enum u8 {
 	Act, // arg: Act, for the battle's current actor
 	Buy_Piece, // the dark alley's map piece (Phase 11)
 	Buy_Bell, // a diving bell, or mending it, at a shipyard
+	Buy_Cat, // a ship's cat, at a shipyard (the third QA pass)
 	Dive,
 	Steer_Wreck, // arg: wreck
 	Length, // the Start screen: the next voyage length
@@ -234,6 +235,7 @@ Game :: struct {
 	wreck_state: [WRECKS]Wreck_State,
 	map_offer:  Map_Offer, // the dark alley's map seller
 	bell:       Bell,
+	cat:        bool, // a ship's cat aboard: fewer rats come aboard, and it catches some (the third QA pass)
 	guardian:   int, // the encounter is wreck guardian-1's guardian; 0 for none
 	wreck_course: int, // the wreck a course is set for, or -1
 	length:     Voyage_Length, // the voyage's length (and the next one's, on the title and Start screens)
@@ -639,7 +641,7 @@ crew_menu :: proc(g: ^Game, m: ^Menu) {
 		if g.screen == .Sea || g.rats > 0 {put(g, m, .Open, int(Sub.Orders), "Orders")}
 	case .Orders:
 		if g.screen == .Sea {put(g, m, .Fish, 0, fmt.bprintf(g.menu_text[m.n][:], "Fish a turn (%s water)", WATERS_NAMES[waters_here(g)]))}
-		if g.rats > 0 {put(g, m, .Hunt_Rats, 0, fmt.bprintf(g.menu_text[m.n][:], "Hunt rats (%d turns)", HUNT_TURNS))}
+		if g.rats > 0 {put(g, m, .Hunt_Rats, 0, "Hunt rats a turn")}
 	case .Member:
 		// Lessons this member can take here (only those you can pay for, below the cap).
 		for s in Skill {
@@ -703,6 +705,7 @@ ship_menu :: proc(g: ^Game, m: ^Menu) {
 		case .Sound: put(m, .Buy_Bell, 0, "Diving bell: fitted")
 		case .Damaged: put(m, .Buy_Bell, 0, text(g, m, "Mend the diving bell, %d", BELL_MEND))
 		}
+		put(m, .Buy_Cat, 0, g.cat ? "Ship's cat: aboard" : text(g, m, "Ship's cat, %d", CAT_PRICE))
 	case .Fare:
 		if g.pick < g.n_fare_offers {put(m, .Take_Fare, 0, "Take aboard")}
 	case .Passengers:
@@ -1521,6 +1524,16 @@ do_cmd :: proc(g: ^Game, cmd: Cmd, arg: int) {
 		}
 		sound(g, .Coins)
 		logf(g, was == .None ? "Fitted: a diving bell." : "The diving bell is mended.")
+		g.want_save = true
+	case .Buy_Cat:
+		if g.sub != .Fittings {return}
+		if !buy_cat(g) {
+			sound(g, .Deny)
+			logf(g, g.cat ? "You have a cat." : "Not enough money.")
+			return
+		}
+		sound(g, .Coins)
+		logf(g, "A ship's cat comes aboard.")
 		g.want_save = true
 	case .Steer_Wreck:
 		if g.screen != .Sea || arg < 0 || arg >= WRECKS || !wreck_known(g, arg) {return}

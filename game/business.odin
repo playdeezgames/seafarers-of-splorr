@@ -16,7 +16,7 @@ package game
 
 BUSINESS_CHANCE :: 50
 BUSINESS_MONTH_VALUE :: 100 // a month's output at base value, roughly
-BUSINESS_PRICE_MONTHS :: 16 // 15 at first, 25 after the first QA pass, 16 with upkeep (the second): about 2x at best
+BUSINESS_PRICE_MONTHS :: 10 // 15 at first, 25 after the first QA pass, 16 with upkeep (the second), 10 (the third)
 BUSINESS_UPKEEP :: 10 // a month, the first year
 BUSINESS_UPKEEP_RISE :: 10 // more a month for each year owned
 BUSINESS_BAD_ODDS :: 8 // one month in eight brings nothing

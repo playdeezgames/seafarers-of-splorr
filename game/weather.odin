@@ -119,11 +119,16 @@ Storm :: struct {
 }
 
 // Rats: a chance to come aboard each time you dock; aboard they breed, eat rations and spoil cargo.
-RAT_CHANCE :: 25 // percent, on docking
-RATS_MAX :: 250
-RAT_BREED :: 8 // percent a turn that the rats aboard grow by a fifth (at least one)
+// The third QA pass (November 30, 2026; the user's choices): rats bred to 250 and starved low-Track captains, so they
+// now breed half as often and peak at 100, a hunt takes one turn and always kills a few, and a ship's cat keeps them
+// down.
+RAT_CHANCE :: 25 // percent, on docking (halved with a cat)
+RATS_MAX :: 100
+RAT_BREED :: 4 // percent a turn that the rats aboard grow by a fifth (at least one)
 RAT_APPETITE :: 20 // rats to eat one ration a turn
-HUNT_TURNS :: 2
+HUNT_TURNS :: 1
+CAT_PRICE :: 150
+CAT_CATCH :: 25 // percent a turn the ship's cat catches a rat
 
 // Rats gnaw these.
 RAT_FOOD :: bit_set[Good]{.Flour, .Salt_Fish, .Rope, .Sailcloth, .Woolens}
@@ -161,7 +166,7 @@ weather_turn :: proc(g: ^Game) {
 
 	// Storms drift downwind, a little faster in a stronger wind.
 	rad := f32(g.wind_dir + 180) * math.PI / 180
-	drift := 0.15 + 0.1 * f32(g.wind_force)
+	drift := 0.3 + 0.2 * f32(g.wind_force) // doubled in the third QA pass (November 30, 2026): a course rarely met one
 	k := 0
 	for k < g.n_storms {
 		st := &g.storms[k]
@@ -249,6 +254,10 @@ storm_hit :: proc(g: ^Game) -> int {
 feed_rats :: proc(g: ^Game) {
 	if g.rats == 0 {return}
 	r := &g.weather
+	if g.cat && rng_below(r, 100) < CAT_CATCH {
+		g.rats -= 1
+		if g.rats == 0 {return}
+	}
 	if rng_below(r, 100) < RAT_BREED {g.rats = min(g.rats + max(1, g.rats / 5), RATS_MAX)}
 	eat := g.rats / RAT_APPETITE + (rng_below(r, RAT_APPETITE) < g.rats % RAT_APPETITE ? 1 : 0)
 	g.rations = max(g.rations - eat, 0)
@@ -272,19 +281,32 @@ feed_rats :: proc(g: ^Game) {
 
 // On docking: perhaps rats come aboard. Returns how many.
 rats_board :: proc(g: ^Game) -> int {
-	if g.weather_off || rng_below(&g.weather, 100) >= RAT_CHANCE {return 0}
+	if g.weather_off || rng_below(&g.weather, 100) >= (g.cat ? RAT_CHANCE / 2 : RAT_CHANCE) {return 0}
 	n := 2 + rng_below(&g.weather, 5)
 	g.rats = min(g.rats + n, RATS_MAX)
 	return n
 }
 
-// Hunt rats: HUNT_TURNS turns, and each aboard who makes a Track roll kills a few. Returns how many were killed.
+// A ship's cat, at a shipyard. False when refused.
+buy_cat :: proc(g: ^Game) -> bool {
+	if !at_shipyard(g) || g.cat || CAT_PRICE > g.money {return false}
+	g.money -= CAT_PRICE
+	g.cat = true
+	return true
+}
+
+// Hunt rats: HUNT_TURNS turns; each aboard who makes a Track roll kills a few, and one who misses still kills one or
+// two. Returns how many were killed.
 hunt_rats :: proc(g: ^Game) -> int {
 	killed := 0
 	for _ in 0 ..< HUNT_TURNS {
 		for k in 0 ..< max(g.n_crew, 1) {
 			v := g.crew[k].skills[.Track]
-			if 1 + rng_below(&g.rng, 100) <= v {killed += 3 + rng_below(&g.rng, 6) + v / 20}
+			if 1 + rng_below(&g.rng, 100) <= v {
+				killed += 3 + rng_below(&g.rng, 6) + v / 20
+			} else {
+				killed += 1 + rng_below(&g.rng, 2)
+			}
 		}
 		if !tick(g, false) {break}
 	}

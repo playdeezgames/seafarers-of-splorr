@@ -756,7 +756,7 @@ draw_ships :: proc(g: ^game.Game) {
 }
 
 draw_fittings :: proc(g: ^game.Game) {
-	X, Y, W, H :: 8, 40, 224, 160
+	X, Y, W, H :: 8, 40, 224, 190
 	fill_rect(X, Y, W, H, PANEL, 0.94)
 	fill_rect(X, Y, W, 1, EDGE, 1)
 	WHAT := [game.Fitting]string {
@@ -773,6 +773,9 @@ draw_fittings :: proc(g: ^game.Game) {
 	}
 	draw_text(X + 6, y, "Diving bell", g.bell == .Sound ? GOLD : (g.bell == .Damaged ? RED : WHITE), 1, false)
 	draw_text(X + 6, y + 13, g.bell == .Damaged ? "Damaged: mend it to dive." : "For diving on wrecks.", DIM, 1, false)
+	y += 30
+	draw_text(X + 6, y, "Ship's cat", g.cat ? GOLD : WHITE, 1, false)
+	draw_text(X + 6, y + 13, "Fewer rats board; it catches some.", DIM, 1, false)
 }
 
 // A passenger asking for passage, or one aboard.

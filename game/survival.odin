@@ -156,6 +156,7 @@ ship_worth :: proc(g: ^Game) -> int {
 	case .Sound: v += BELL_PRICE * TRADE_IN_PERCENT / 100
 	case .Damaged: v += (BELL_PRICE - BELL_MEND) * TRADE_IN_PERCENT / 100
 	}
+	if g.cat {v += CAT_PRICE * TRADE_IN_PERCENT / 100}
 	return v
 }
 

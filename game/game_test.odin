@@ -944,7 +944,7 @@ offers_and_accepting :: proc(t: ^testing.T) {
 		o := g.offers[k]
 		d := leagues_between(g, 0, o.to)
 		testing.expect(t, o.from == 0 && o.to != 0)
-		testing.expect(t, o.reward >= 10 + d && o.reward <= 10 + 3 * d)
+		testing.expect(t, o.reward >= 2 * (10 + d) && o.reward <= 2 * (10 + 3 * d)) // doubled in the third QA pass
 		testing.expect_value(t, o.due, g.turn + DEADLINE_FACTOR * d)
 	}
 	g.islands[g.offers[0].to].charted = false
@@ -1487,8 +1487,8 @@ wages_are_paid_on_docking :: proc(t: ^testing.T) {
 	testing.expect(t, w > 0)
 	do_cmd(g, .Undock, 0) // casting off takes a turn, and so does docking (the QA pass)
 	do_cmd(g, .Set_Speed, 0)
-	do_cmd(g, .Sail, 8)
-	testing.expect_value(t, g.wage_turns, 9)
+	do_cmd(g, .Sail, WAGE_PERIOD - 2)
+	testing.expect_value(t, g.wage_turns, WAGE_PERIOD - 1)
 	money := g.money
 	do_cmd(g, .Dock, 0)
 	testing.expect_value(t, g.money, money - w)
@@ -1497,7 +1497,7 @@ wages_are_paid_on_docking :: proc(t: ^testing.T) {
 
 	// Whoever cannot be paid leaves.
 	do_cmd(g, .Undock, 0)
-	do_cmd(g, .Sail, 8)
+	do_cmd(g, .Sail, WAGE_PERIOD - 2)
 	g.money = g.crew[1].wage
 	do_cmd(g, .Dock, 0)
 	testing.expect_value(t, g.n_crew, 2)
@@ -1921,7 +1921,7 @@ buying_a_ship_and_fittings :: proc(t: ^testing.T) {
 	do_cmd(g, .Fit, int(Fitting.Extra_Hold)) // at most two
 	testing.expect_value(t, g.fitted[.Extra_Hold], 2)
 	testing.expect_value(t, hold_tons(g), 100)
-	testing.expect_value(t, g.money, 10_000 - 800)
+	testing.expect_value(t, g.money, 10_000 - 2 * FITTINGS[.Extra_Hold].price)
 	do_cmd(g, .Fit, int(Fitting.Timbers))
 	testing.expect_value(t, g.hull, 150)
 	do_cmd(g, .Fit, int(Fitting.Copper))
@@ -1933,7 +1933,7 @@ buying_a_ship_and_fittings :: proc(t: ^testing.T) {
 	money := g.money
 	do_cmd(g, .Buy_Ship, int(Ship_Type.Brig))
 	testing.expect_value(t, g.ship_type, Ship_Type.Brig)
-	testing.expect_value(t, g.money, money - (3000 - 300))
+	testing.expect_value(t, g.money, money - (SHIPS[.Brig].price - SHIPS[.Sloop].price / 2))
 	testing.expect_value(t, hold_tons(g), 150)
 	testing.expect_value(t, g.hull, 250)
 	testing.expect(t, near(ship_speed(g), 0.9))
@@ -2459,7 +2459,7 @@ storms_drift_downwind_and_blow_out :: proc(t: ^testing.T) {
 	weather_turn(g)
 	testing.expect(t, g.n_storms >= 1)
 	testing.expect(t, near(g.storms[0].x, 30))
-	testing.expect(t, abs(g.storms[0].y - 30.35) < 0.01)
+	testing.expect(t, abs(g.storms[0].y - 30.7) < 0.01)
 	weather_turn(g)
 	for k in 0 ..< g.n_storms {testing.expect(t, g.storms[k].turns > 1)} // the old one blew out
 	// Storms form often enough to matter in the stormy months and keep their distance when they do.
@@ -2600,14 +2600,14 @@ rats_come_aboard_breed_and_feed :: proc(t: ^testing.T) {
 	defer free(h)
 	open_sea(h)
 	h.weather_off = false
-	h.rats = 200
+	h.rats = RATS_MAX
 	h.rations = 1000
 	h.cargo[.Flour] = 40
 	h.cargo[.Pepper] = 5
 	do_cmd(h, .Set_Speed, 0)
 	h.n_storms = 0
 	do_cmd(h, .Sail, 25)
-	testing.expect(t, h.rations < 1000 - 25 - 10 * 20) // 200 rats eat ten a turn
+	testing.expect(t, h.rations < 1000 - 25 - 4 * 20) // 100 rats eat five a turn
 	testing.expect(t, h.cargo[.Flour] < 40)
 	testing.expect_value(t, h.cargo[.Pepper], 5) // they don't eat pepper
 	testing.expect_value(t, h.spoiled, 0) // reported
@@ -3785,4 +3785,111 @@ second_qa_round_trips :: proc(t: ^testing.T) {
 	testing.expect(t, h.business_paid == g.business_paid)
 	testing.expect(t, h.business_since == g.business_since)
 	testing.expect(t, h.business_bad == g.business_bad)
+}
+
+@(test)
+a_ships_cat :: proc(t: ^testing.T) {
+	g := new(Game)
+	defer free(g)
+	shipyard(g)
+	do_cmd(g, .Open, int(Sub.Ship))
+	do_cmd(g, .Open, int(Sub.Fittings))
+	testing.expect(t, has_cmd(g, .Buy_Cat))
+	do_cmd(g, .Buy_Cat, 0)
+	testing.expect(t, g.cat)
+	testing.expect_value(t, g.money, 10_000 - CAT_PRICE)
+	do_cmd(g, .Buy_Cat, 0) // one is enough
+	testing.expect_value(t, g.money, 10_000 - CAT_PRICE)
+	// It counts at trade-in like a fitting.
+	h := new(Game)
+	defer free(h)
+	h^ = g^
+	h.cat = false
+	testing.expect_value(t, ship_worth(g) - ship_worth(h), CAT_PRICE / 2)
+
+	// At sea it catches rats: thirty rats with a cat fare far better than without.
+	cats, plain := 0, 0
+	for seed in 0 ..< 20 {
+		for cat in ([2]bool{true, false}) {
+			s := new(Game)
+			open_sea(s)
+			s.weather_off = false
+			s.weather = rng_make(u64(seed))
+			s.n_storms = 0
+			s.cat = cat
+			s.rats = 30
+			for _ in 0 ..< 100 {feed_rats(s)}
+			if cat {cats += s.rats} else {plain += s.rats}
+			free(s)
+		}
+	}
+	testing.expect(t, cats < plain / 2)
+}
+
+@(test)
+every_hunt_kills_some :: proc(t: ^testing.T) {
+	g := new(Game)
+	defer free(g)
+	open_sea(g)
+	g.crew[0].skills[.Track] = 0 // never makes the roll
+	g.rats = 50
+	turn := g.turn
+	n := hunt_rats(g)
+	testing.expect(t, n >= 1 && n <= 2)
+	testing.expect_value(t, g.rats, 50 - n)
+	testing.expect_value(t, g.turn, turn + 1)
+}
+
+@(test)
+pirates_want_a_prize :: proc(t: ^testing.T) {
+	g := new(Game)
+	defer free(g)
+	open_sea(g)
+	pirates := 0
+	for _ in 0 ..< 5000 {
+		if maybe_encounter(g) {
+			if g.foe.kind == .Pirates {pirates += 1}
+			end_encounter(g)
+		}
+	}
+	testing.expect_value(t, pirates, 0) // an empty hold
+	g.cargo[.Pepper] = 20
+	testing.expect(t, worth_robbing(g))
+	for _ in 0 ..< 5000 {
+		if maybe_encounter(g) {
+			if g.foe.kind == .Pirates {pirates += 1}
+			end_encounter(g)
+		}
+	}
+	testing.expect(t, pirates > 10)
+}
+
+@(test)
+third_qa_round_trips :: proc(t: ^testing.T) {
+	g := new(Game)
+	defer free(g)
+	title(g, 12)
+	voyage(g)
+	g.cat = true
+	g.rats = 40
+	buf: [SAVE_SIZE]u8
+	save_encode(g, &buf)
+	h := new(Game)
+	defer free(h)
+	testing.expect_value(t, save_decode(h, buf[:]), Load_Error.None)
+	testing.expect(t, h.cat)
+	testing.expect_value(t, h.rats, 40)
+
+	// A version 16 save loads without a cat, its bigger swarm cut to the new most.
+	g.cat = false
+	g.rats = 200
+	save_encode(g, &buf)
+	buf[3] = 16
+	testing.expect_value(t, save_decode(h, buf[:SAVE_V16_SIZE]), Load_Error.None)
+	testing.expect(t, !h.cat)
+	testing.expect_value(t, h.rats, RATS_MAX)
+	g.rats = 40
+	save_encode(g, &buf)
+	buf[SAVE_V16_SIZE] = 2
+	testing.expect_value(t, save_decode(h, buf[:]), Load_Error.Range)
 }

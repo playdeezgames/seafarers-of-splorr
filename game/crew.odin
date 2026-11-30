@@ -83,7 +83,7 @@ CREW_MAX :: 7 // the captain and six
 START_CREW :: 0 // the captain sails alone at first (the user's choice, November 29, 2026; it was three)
 CANDIDATES_MAX :: 3
 TAVERN_CHANCE :: 50
-WAGE_PERIOD :: 10 // wages are counted per ten turns
+WAGE_PERIOD :: 15 // wages are counted per fifteen turns (ten until the third QA pass, November 30, 2026: a third off)
 WAGE_MAX :: 20
 // A bad name (the user's rule, November 28, 2026): each crew member who dies or leaves unpaid or hungry raises the
 // wages sailors ask by NOTORIETY_STEP percent, everywhere, fading a point every NOTORIETY_FADE turns.

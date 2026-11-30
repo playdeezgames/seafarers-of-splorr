@@ -72,7 +72,7 @@ FAVOUR_MAX :: 500
 FAVOURED :: 100 // favour that marks you as one of theirs (it once meant a curse if let fall to nothing)
 FAVOUR_FADE :: 20 // turns a point of favour lasts
 OFFERING_RATE :: 5 // money for a point of favour (liked goods at base value count double)
-BLESSING_COST :: 100
+BLESSING_COST :: 60 // 100 until the third QA pass (November 30, 2026)
 LIFT_COST :: 50
 BLESSING_TURNS :: 300
 CURSE_TURNS :: 200

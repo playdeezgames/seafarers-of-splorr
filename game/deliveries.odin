@@ -91,7 +91,7 @@ make_offers :: proc(g: ^Game) {
 		o := Delivery {
 			from   = i,
 			to     = to,
-			reward = (10 + d + rng_below(&g.rng, 2 * d + 1)) * (100 + 5 * max(step, 0)) / 100,
+			reward = 2 * (10 + d + rng_below(&g.rng, 2 * d + 1)) * (100 + 5 * max(step, 0)) / 100, // doubled, third QA pass
 			due    = g.turn + DEADLINE_FACTOR * d,
 		}
 		for k in 0 ..< 6 {o.words[k] = u8(rng_below(&g.rng, 8))}

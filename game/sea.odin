@@ -15,6 +15,7 @@ MER_CORAL_MIN :: 2 // and 2 to 6 coral
 MER_CORAL_SPREAD :: 5
 MER_WANTS :: 10 // and buy at most ten of your goods
 ENCOUNTER_CHANCE :: 2 // percent a turn under way: about one every fifty turns
+PIRATE_PRIZE :: 100 // pirates leave alone a hold worth less than this at base value (the third QA pass, November 30, 2026)
 BEATEN_PERCENT :: 60
 
 Foe_Kind :: enum u8 {
@@ -84,8 +85,16 @@ maybe_encounter :: proc(g: ^Game) -> bool {
 		}
 		r -= FOES[k].weight
 	}
+	if kind == .Pirates && !worth_robbing(g) {return false}
 	begin_encounter(g, kind)
 	return true
+}
+
+// True when the cargo is worth a pirate's while: PIRATE_PRIZE or more at base value (rations do not count).
+worth_robbing :: proc(g: ^Game) -> bool {
+	v := 0
+	for good in Good {v += g.cargo[good] * base_value(good)}
+	return v >= PIRATE_PRIZE
 }
 
 begin_encounter :: proc(g: ^Game, kind: Foe_Kind) {

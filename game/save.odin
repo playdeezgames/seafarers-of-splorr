@@ -6,6 +6,10 @@ import "core:math"
 // world is rebuilt from the seed, so a new generator makes an old save describe a different sea). An older version is
 // refused with Load_Error.Version and the page says so.
 //
+// Version 17 (the third QA pass, November 30, 2026) is version 16 followed by:
+//  u8          a ship's cat aboard (0 or 1)
+// Older versions load without a cat, and with any rats above the new RATS_MAX (100, down from 250) cut to it.
+//
 // Version 16 (the second QA pass, November 29, 2026) is version 15 followed by:
 //  u16 x 40    the turn each business was bought (its upkeep rises with the years)
 //  u64         businesses in a bad month, bit i for island i
@@ -123,7 +127,7 @@ import "core:math"
 // 34  u8     speed (percent)
 // 35  u8     docked island, 255 at sea
 // 36  u64    charted islands, bit i for island i
-SAVE_VERSION :: 16
+SAVE_VERSION :: 17
 SAVE_V4_SIZE :: 82 + ISLAND_MAX * len(Commodity) * 4
 SAVE_V5_SIZE :: SAVE_V4_SIZE + 2 * (1 + 12 * 3) + 1 + 2
 SAVE_V6_SIZE :: SAVE_V5_SIZE + ISLAND_MAX * (2 + 2 * LAND_GOODS)
@@ -141,7 +145,8 @@ SAVE_V12_SIZE :: SAVE_V11_SIZE + 2
 SAVE_V13_SIZE :: SAVE_V12_SIZE + ISLAND_MAX + 8 + 2 * ISLAND_MAX + 2 * len(Demigod) + 1 + 2 * len(Plight) + 4
 SAVE_V14_SIZE :: SAVE_V13_SIZE + WRECKS + 1 + 1 + 5 + 1
 SAVE_V15_SIZE :: SAVE_V14_SIZE + 1 + 2 * ISLAND_MAX + LAND_GOODS + 3 + 4 * ISLAND_MAX
-SAVE_SIZE :: SAVE_V15_SIZE + 2 * ISLAND_MAX + 8
+SAVE_V16_SIZE :: SAVE_V15_SIZE + 2 * ISLAND_MAX + 8
+SAVE_SIZE :: SAVE_V16_SIZE + 1
 NOT_SEEN :: 0xFFFF
 PRICE_MAX :: 60_000
 SAVE_V3_SIZE :: 58
@@ -299,6 +304,7 @@ save_encode :: proc(g: ^Game, buf: ^[SAVE_SIZE]u8) {
 		if g.business_bad[i] {bad |= 1 << u64(i)}
 	}
 	put_u64(buf[at16 + 2 * ISLAND_MAX:], bad)
+	buf[SAVE_V16_SIZE] = g.cat ? 1 : 0
 	at := 82
 	for i in 0 ..< ISLAND_MAX {
 		for c in Commodity {
@@ -315,7 +321,7 @@ save_decode :: proc(g: ^Game, data: []u8) -> Load_Error {
 	if data[0] != 'S' || data[1] != 'O' || data[2] != 'S' {return .Magic}
 	version := data[3]
 	if version < 2 || version > SAVE_VERSION {return .Version} // before the size: versions differ in size
-	sizes := [17]int{0, 0, SAVE_V2_SIZE, SAVE_V3_SIZE, SAVE_V4_SIZE, SAVE_V5_SIZE, SAVE_V6_SIZE, SAVE_V7_SIZE, SAVE_V8_SIZE, SAVE_V9_SIZE, SAVE_V10_SIZE, SAVE_V11_SIZE, SAVE_V12_SIZE, SAVE_V13_SIZE, SAVE_V14_SIZE, SAVE_V15_SIZE, SAVE_SIZE}
+	sizes := [18]int{0, 0, SAVE_V2_SIZE, SAVE_V3_SIZE, SAVE_V4_SIZE, SAVE_V5_SIZE, SAVE_V6_SIZE, SAVE_V7_SIZE, SAVE_V8_SIZE, SAVE_V9_SIZE, SAVE_V10_SIZE, SAVE_V11_SIZE, SAVE_V12_SIZE, SAVE_V13_SIZE, SAVE_V14_SIZE, SAVE_V15_SIZE, SAVE_V16_SIZE, SAVE_SIZE}
 	if len(data) != sizes[version] {return .Size}
 	turn := get_u32(data[20:])
 	turn_saved := turn
@@ -527,6 +533,7 @@ save_decode :: proc(g: ^Game, data: []u8) -> Load_Error {
 			t.storms[k] = st
 		}
 		t.rats = int(get_u16(data[at + STORMS_MAX * STORM_BYTES:]))
+		if version < 17 {t.rats = min(t.rats, RATS_MAX)} // the swarms were bigger before the third QA pass
 		if t.rats > RATS_MAX {return .Range}
 	}
 	if version >= 12 {
@@ -629,6 +636,10 @@ save_decode :: proc(g: ^Game, data: []u8) -> Load_Error {
 			if since > int(turn) {return .Range}
 			t.business_since[i], t.business_bad[i] = since, b
 		}
+	}
+	if version >= 17 {
+		if data[SAVE_V16_SIZE] > 1 {return .Range}
+		t.cat = data[SAVE_V16_SIZE] == 1
 	}
 	if int(turn) >= turn_limit(t) {return .Range}
 	if version >= 15 && hold_used(t) > hold_tons(t) {return .Range} // after the ship, cargo and rations are read (rations took no space before)
