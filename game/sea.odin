@@ -1,5 +1,7 @@
 package game
 
+import "core:fmt"
+
 // Things at sea and combat (Phase 8). The user chose encounters sprung while sailing, about one every fifty turns under
 // way; fights in menu rounds; a lost fight costs hull, crew and cargo; and merfolk who trade pearls and coral
 // (November 27, 2026).
@@ -121,8 +123,11 @@ end_encounter :: proc(g: ^Game) {
 	g.foe = {}
 	g.battle = {}
 	g.guardian = 0
-	if g.screen == .Sea {g.sub = .None}
 	g.cursor = 0
+	if g.screen == .Sea {
+		g.sub = .None
+		if !simulating {safe_sea_cursor(g)}
+	}
 }
 
 // Everyone's health together: the captain's and the crew's.
@@ -216,7 +221,7 @@ fight_round :: proc(g: ^Game) -> bool {
 	}
 	hull, wounds := foe_attack(g)
 	if g.screen == .Over {return true}
-	logf(g, "Hit %d. Hull -%d, crew -%d.", dealt, hull, wounds)
+	log_round(g, dealt, hull, wounds)
 	if g.foe.kind == .Pirates || g.foe.kind == .Merfolk {
 		if fighting_strength(g) * 100 < g.foe.strength * BEATEN_PERCENT {
 			beaten(g)
@@ -224,6 +229,55 @@ fight_round :: proc(g: ^Game) -> bool {
 		}
 	}
 	return false
+}
+
+// A round in words, leaving out what came to nothing (the quality-of-life pass, December 1, 2026: "Hit 0. Hull -0,
+// crew -0.").
+log_round :: proc(g: ^Game, dealt, hull, wounds: int) {
+	if simulating {return}
+	hurt: [32]u8
+	h := hurt_words(hurt[:], hull, wounds)
+	switch {
+	case dealt == 0 && h == "": logf(g, "Both miss.")
+	case dealt == 0: logf(g, "You miss. %s", h)
+	case h == "": logf(g, "Hit %d; it misses.", dealt)
+	case: logf(g, "Hit %d. %s", dealt, h)
+	}
+}
+
+// "Hull -3, crew -5.", leaving out a part that is nothing; "" when both are.
+hurt_words :: proc(buf: []u8, hull, wounds: int) -> string {
+	switch {
+	case hull > 0 && wounds > 0: return fmt.bprintf(buf, "Hull -%d, crew -%d.", hull, wounds)
+	case hull > 0: return fmt.bprintf(buf, "Hull -%d.", hull)
+	case wounds > 0: return fmt.bprintf(buf, "Crew -%d.", wounds)
+	}
+	return ""
+}
+
+// Fight it out (the quality-of-life pass, December 1, 2026: a whale took ten presses): rounds until the encounter
+// ends, breaking off after a round that leaves the hull or the captain below a third, or the fighters below half
+// their strength, so you can still flee.
+FIGHT_ROUNDS :: 60
+Fight_End :: enum u8 {Over, Broke_Off}
+
+fight_out :: proc(g: ^Game) -> Fight_End {
+	for _ in 0 ..< FIGHT_ROUNDS {
+		if g.foe.kind == .Merfolk {attack_merfolk(g)}
+		if fight_round(g) {return .Over}
+		low := ""
+		switch {
+		case g.hull * 3 < hull_max(g): low = "the hull"
+		case g.health * 3 < STAT_MAX: low = "your health"
+		case fighting_strength(g) * 2 < g.foe.strength: low = "the crew"
+		}
+		if low != "" {
+			sound(g, .Deny)
+			logf(g, "You break off: %s is low.", low)
+			return .Broke_Off
+		}
+	}
+	return .Broke_Off
 }
 
 win_fight :: proc(g: ^Game) {
@@ -290,7 +344,11 @@ flee :: proc(g: ^Game) -> bool {
 		return true
 	}
 	hull, wounds := foe_attack(g)
-	if g.screen != .Over {logf(g, "Caught! Hull -%d, crew -%d.", hull, wounds)}
+	if g.screen != .Over {
+		hurt: [32]u8
+		h := hurt_words(hurt[:], hull, wounds)
+		if h == "" {logf(g, "Caught, but it misses.")} else {logf(g, "Caught! %s", h)}
+	}
 	return false
 }
 

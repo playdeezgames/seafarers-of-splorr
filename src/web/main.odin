@@ -22,6 +22,8 @@ foreign canvas {
 	draw_text :: proc(x, y: f32, text: string, rgb: u32, scale: i32, centered: bool) ---
 	// The same, word-wrapped to width w; returns the baseline after the last line.
 	draw_text_wrapped :: proc(x, y, w: f32, text: string, rgb: u32) -> f32 ---
+	// The width draw_text would give the text, in pixels (0 before the font loads).
+	text_width :: proc(text: string, scale: i32) -> f32 ---
 	play_sound :: proc(sound: i32) ---
 	// Writes the save bytes to localStorage.
 	store_save :: proc(data: []u8) ---
@@ -178,7 +180,7 @@ plain_view :: proc() {set_view(1, 0, 0)}
 
 draw :: proc(g: ^game.Game) {
 	plain_view()
-	if g.screen == .Sea && g.sub == .Chart {
+	if (g.screen == .Sea || g.screen == .Docked) && g.sub == .Chart {
 		sea_view()
 		draw_chart(g)
 		plain_view()
@@ -188,10 +190,10 @@ draw :: proc(g: ^game.Game) {
 		box_view()
 		draw_alley(g)
 		plain_view()
-	} else if g.screen == .Sea && g.sub == .Book {
+	} else if (g.screen == .Sea || g.screen == .Docked) && g.sub == .Book {
 		fill_rect(0, 0, game.PANEL_X, game.LOGICAL_H, DEEP, 1)
 		draw_book(g, g.book_good, 16)
-	} else if g.screen == .Over || (g.screen == .Sea && g.sub == .Logbook) {
+	} else if g.screen == .Over || ((g.screen == .Sea || g.screen == .Docked) && g.sub == .Logbook) {
 		draw_logbook(g)
 	} else if g.sub == .Cargo {
 		fill_rect(0, 0, game.PANEL_X, game.LOGICAL_H, DEEP, 1)
@@ -208,7 +210,8 @@ draw :: proc(g: ^game.Game) {
 		plain_view()
 		half := f32(game.VIEW_TILES) / 2
 		draw_island_names(g, g.ship.x - half, g.ship.y - half, f32(game.TILE) * SEA_SCALE)
-		if g.screen == .Sea || g.screen == .Docked {draw_hud(g)}
+		hud_h := f32(17)
+		if g.screen == .Sea || g.screen == .Docked {hud_h = draw_hud(g)}
 		box_view()
 		if g.screen == .Docked && (g.sub == .Offer || g.sub == .Carried_Detail) {draw_letter(g)}
 		if g.sub == .Encounter && g.foe.kind != .None && !g.battle.on {draw_encounter(g)}
@@ -229,11 +232,11 @@ draw :: proc(g: ^game.Game) {
 		if g.sub == .Crew {draw_roster(g)}
 		if g.sub == .Encounter && g.battle.on {draw_battle(g)}
 		if g.screen == .Docked && (g.sub == .Market || g.sub == .Sea_Goods) {
-			fill_rect(0, 17, game.PANEL_X, game.LOGICAL_H - 17, DEEP, 0.88)
+			fill_rect(0, hud_h, game.PANEL_X, game.LOGICAL_H - hud_h, DEEP, 0.88)
 			draw_cargo(g, 50)
 		}
 		if g.screen == .Docked && g.sub == .Trade && g.trade_good != game.RATIONS && !game.is_sea_good(game.Good(g.trade_good)) {
-			fill_rect(0, 17, game.PANEL_X, game.LOGICAL_H - 17, DEEP, 0.88)
+			fill_rect(0, hud_h, game.PANEL_X, game.LOGICAL_H - hud_h, DEEP, 0.88)
 			draw_book(g, game.Good(g.trade_good), 50)
 		}
 	}
@@ -338,6 +341,9 @@ draw_island_names :: proc(g: ^game.Game, x0, y0, ppt: f32) {
 		y := math.round((top - y0) * ppt) - 3
 		if cx < -40 || cx > game.PANEL_X + 40 || y < 10 || y > game.LOGICAL_H + 10 {continue}
 		name := g.seen[i].turn == game.NEVER_SEEN ? "????" : game.island_name(g, i)
+		// Kept inside the sea view (the quality-of-life pass, December 1, 2026: names at the edge were cut off).
+		half := math.ceil(text_width(name, 1) / 2) + 2
+		cx = clamp(cx, half, game.PANEL_X - half)
 		draw_text(cx + 1, y + 1, name, 0x000000, 1, true)
 		draw_text(cx, y, name, game.is_destination(g, i) ? GOLD : WHITE, 1, true)
 	}
@@ -418,13 +424,16 @@ draw_cargo :: proc(g: ^game.Game, y0: f32) {
 	draw_text(8, y, "Good", DIM, 1, false)
 	draw_text(104, y, "Aboard", DIM, 1, false)
 	draw_text(152, y, "Tons", DIM, 1, false)
-	draw_text(188, y, "Worth", DIM, 1, false)
+	docked := g.docked != game.NO_ISLAND
+	draw_text(188, y, docked ? "Sells here for" : "Base value", DIM, 1, false)
 	fill_rect(6, y + 3, game.PANEL_X - 12, 1, EDGE, 1)
 	total, rows := 0, 0
 	for good in game.Good {
 		n := g.cargo[good]
 		if n == 0 {continue}
 		worth := n * game.base_value(good)
+		wanted := !docked || game.is_sea_good(good) || good in g.trades[g.docked]
+		if docked && wanted {worth = game.sale_value(g, g.docked, good, n)}
 		total += worth
 		y += f32(game.LINE)
 		if y > game.LOGICAL_H - 2 * f32(game.LINE) {continue} // keep room for the last lines; still count the worth
@@ -433,7 +442,7 @@ draw_cargo :: proc(g: ^game.Game, y0: f32) {
 		draw_text(8, y, game.GOODS[good].name, colour, 1, false)
 		draw_text(104, y, fmt.bprintf(buf[:], "%d", n), colour, 1, false)
 		draw_text(152, y, fmt.bprintf(buf[:], "%d", n * game.GOODS[good].tons), colour, 1, false)
-		draw_text(188, y, fmt.bprintf(buf[:], "%d", worth), colour, 1, false)
+		draw_text(188, y, wanted ? fmt.bprintf(buf[:], "%d", worth) : "not wanted", wanted ? colour : FAINT, 1, false)
 	}
 	if rows == 0 {
 		y += f32(game.LINE)
@@ -557,27 +566,39 @@ draw_letter :: proc(g: ^game.Game) {
 // The top bar has stores and the ship on two lines, plus a third only when satiety or a hull side needs attention. A
 // strip along the bottom has the date, the wind and any rats; it is hidden while a card or sheet covers the sea view.
 CLEAN_WARN :: 90 // percent: the dirtier side's cleanliness shows below this
-draw_hud :: proc(g: ^game.Game) {
+draw_hud :: proc(g: ^game.Game) -> f32 {
 	buf: [48]u8
 	clean := min(game.hull_clean(g, .Port), game.hull_clean(g, .Starboard))
 	plighted := false
 	for p in game.Plight {if g.plight[p] > 0 {plighted = true}}
 	attention := g.satiety < game.STAT_MAX || clean < CLEAN_WARN || plighted
-	fill_rect(0, 0, game.PANEL_X, attention ? 31 : 17, DEEP, 0.7)
+	bar := f32(attention ? 31 : 17)
+	fill_rect(0, 0, game.PANEL_X, bar, DEEP, 0.7)
 	// One line across: Food, Health, Hull, Money, Hold, Crew; a second only when Fed or the hull needs attention.
 	food: u32 = g.rations == 0 ? RED : (g.rations < 100 ? GOLD : WHITE)
-	draw_text(4, 12, fmt.bprintf(buf[:], "Food %d", g.rations), food, 1, false)
-	draw_text(84, 12, fmt.bprintf(buf[:], "Health %d", g.health), g.health < 50 ? RED : WHITE, 1, false)
-	draw_text(166, 12, fmt.bprintf(buf[:], "Hull %d/%d", g.hull, game.hull_max(g)), g.hull * 2 < game.hull_max(g) ? RED : WHITE, 1, false)
-	draw_text(256, 12, fmt.bprintf(buf[:], "Money %d", g.money), GOLD, 1, false)
+	// Laid out by width, since the food now says about how many turns it lasts (the quality-of-life pass,
+	// December 1, 2026).
+	x := f32(4)
+	item :: proc(x: ^f32, s: string, colour: u32) {
+		draw_text(x^, 12, s, colour, 1, false)
+		x^ += text_width(s, 1) + 9
+	}
+	if n, ok := game.food_turns(g); ok {
+		item(&x, fmt.bprintf(buf[:], "Food %d (%d turns)", g.rations, n), food)
+	} else {
+		item(&x, fmt.bprintf(buf[:], "Food %d", g.rations), food)
+	}
+	item(&x, fmt.bprintf(buf[:], "Health %d", g.health), g.health < 50 ? RED : WHITE)
+	item(&x, fmt.bprintf(buf[:], "Hull %d/%d", g.hull, game.hull_max(g)), g.hull * 2 < game.hull_max(g) ? RED : WHITE)
+	item(&x, fmt.bprintf(buf[:], "Money %d", g.money), GOLD)
 	used := game.hold_used(g)
-	draw_text(346, 12, fmt.bprintf(buf[:], "Hold %d/%d", used, game.hold_tons(g)), used >= game.hold_tons(g) ? GOLD : WHITE, 1, false)
-	draw_text(424, 12, fmt.bprintf(buf[:], "Crew %d", g.n_crew), WHITE, 1, false)
+	item(&x, fmt.bprintf(buf[:], "Hold %d/%d", used, game.hold_tons(g)), used >= game.hold_tons(g) ? GOLD : WHITE)
+	item(&x, fmt.bprintf(buf[:], "Crew %d", g.n_crew), WHITE)
 	if attention {
 		if g.satiety < game.STAT_MAX {draw_text(4, 26, fmt.bprintf(buf[:], "Fed %d", g.satiety), g.satiety < 50 ? RED : GOLD, 1, false)}
 		if clean < CLEAN_WARN {draw_text(84, 26, fmt.bprintf(buf[:], "Hull clean %d%%", clean), clean < 60 ? GOLD : DIM, 1, false)}
 		// Blessings in gold, curses in red, with the turns left.
-		x := f32(200)
+		x = 200
 		for p in game.Plight {
 			if g.plight[p] == 0 {continue}
 			label := fmt.bprintf(buf[:], "%s %d", game.PLIGHT_NAMES[p], g.plight[p])
@@ -587,7 +608,7 @@ draw_hud :: proc(g: ^game.Game) {
 	}
 
 	OVERLAID :: bit_set[game.Sub]{.Trade, .Market, .Sea_Goods}
-	if g.sub in OVERLAID {return}
+	if g.sub in OVERLAID {return bar}
 	y := f32(game.LOGICAL_H)
 	fill_rect(0, y - 15, game.PANEL_X, 15, DEEP, 0.7)
 	s := game.season(g.turn)
@@ -604,6 +625,7 @@ draw_hud :: proc(g: ^game.Game) {
 		w := game.waters_here(g)
 		draw_text(330, y - 4, fmt.bprintf(buf[:], "Fishing %s", game.WATERS_NAMES[w]), w == .Good ? GOLD : (w == .Fair ? WHITE : DIM), 1, false)
 	}
+	return bar
 }
 
 // One person's skills over the sea view.
@@ -1061,9 +1083,11 @@ draw_panel :: proc(g: ^game.Game) {
 			draw_text(tx, 42, fmt.bprintf(buf[:], "%d of %d islands", n, g.n_islands), DIM, 1, false)
 		} else {
 			if g.wreck_course >= 0 {
-				draw_text(tx, 28, fmt.bprintf(buf[:], "For wreck %d, %03d %s", g.wreck_course + 1, g.ship.heading, game.compass(g.ship.heading)), GOLD, 1, false)
+				d := int(math.round(game.wreck_distance(g, g.wreck_course)))
+				draw_text(tx, 28, fmt.bprintf(buf[:], "For wreck %d, %d leagues %s", g.wreck_course + 1, d, game.compass(game.wreck_bearing(g, g.wreck_course))), GOLD, 1, false)
 			} else if g.course != game.NO_ISLAND {
-				draw_text(tx, 28, fmt.bprintf(buf[:], "For %s, %03d %s", game.island_name(g, g.course), g.ship.heading, game.compass(g.ship.heading)), GOLD, 1, false)
+				d := int(math.round(game.island_distance(g, g.course, g.ship.x, g.ship.y)))
+				draw_text(tx, 28, fmt.bprintf(buf[:], "For %s, %d leagues %s", game.island_name(g, g.course), d, game.compass(game.bearing_to(g, g.course))), GOLD, 1, false)
 			} else {
 				draw_text(tx, 28, fmt.bprintf(buf[:], "Heading %03d %s", g.ship.heading, game.compass(g.ship.heading)), WHITE, 1, false)
 			}
@@ -1080,7 +1104,7 @@ draw_panel :: proc(g: ^game.Game) {
 		on := i == g.cursor
 		if on {fill_rect(x0 + 3, y - 11, game.LOGICAL_W - x0 - 6, game.LINE, HILITE, 1)}
 		if i < 9 {draw_text(tx, y, fmt.bprintf(buf[:], "%d", i + 1), on ? GOLD : FAINT, 1, false)} // keys 1 to 9
-		draw_text(tx + 12, y, m.items[i].label, on ? GOLD : WHITE, 1, false)
+		draw_text(tx + 12, y, m.items[i].label, m.items[i].dim ? FAINT : (on ? GOLD : WHITE), 1, false)
 	}
 
 	fill_rect(x0 + 4, game.LOG_Y - game.LINE + 1, game.LOGICAL_W - x0 - 8, 1, EDGE, 1)

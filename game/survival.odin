@@ -63,6 +63,14 @@ hull_clean :: proc(g: ^Game, s: Side) -> int {
 	return 100 - g.foul[s] * 100 / FOUL_MAX
 }
 
+// About how many turns the rations last with everyone (and every rat) aboard eating; ok is false when nobody eats
+// (the quality-of-life pass, December 1, 2026).
+food_turns :: proc(g: ^Game) -> (turns: int, ok: bool) {
+	per := f32((max(g.n_crew, 1) + g.n_passengers) * hunger(g)) + f32(g.rats) / RAT_APPETITE
+	if per <= 0 {return 0, false}
+	return int(f32(g.rations) / per), true
+}
+
 // One turn passes: everyone aboard eats a ration, the hull fouls if under way, wages mount, the weather turns (and a
 // storm may batter the ship), and the voyage may end.
 // Returns false when it ended.
@@ -137,14 +145,20 @@ cargo_worth :: proc(g: ^Game) -> int {
 			v += n * base_value(good)
 			continue
 		}
-		saved := g.markets[at]
-		for _ in 0 ..< n {
-			v += your_take(g, at, good)
-			nudge(&g.markets[at].supply, GOODS[good].recipe, 1)
-		}
-		g.markets[at] = saved
+		v += sale_value(g, at, good, n)
 	}
 	return v
+}
+
+// What n of a good would fetch at island i, the price falling with each one sold, as sell would.
+sale_value :: proc(g: ^Game, i: int, good: Good, n: int) -> (v: int) {
+	saved := g.markets[i]
+	for _ in 0 ..< n {
+		v += your_take(g, i, good)
+		nudge(&g.markets[i].supply, GOODS[good].recipe, 1)
+	}
+	g.markets[i] = saved
+	return
 }
 
 // The ship, its fittings and the diving bell at trade-in: half their price (a damaged bell less its mending).

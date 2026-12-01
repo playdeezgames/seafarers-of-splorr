@@ -3,6 +3,7 @@ package game
 
 import "core:fmt"
 import "core:math"
+import "core:strings"
 
 // 800 by 480 since November 28, 2026 (the user's choice: twice 400 by 240). The sea view and the chart are drawn at
 // twice their size; text keeps its pixel size, so the panel and the boxes over the sea have four times the room.
@@ -162,9 +163,13 @@ Cmd :: enum u8 {
 	Steer_Wreck, // arg: wreck
 	Length, // the Start screen: the next voyage length
 	Return_Relic, // arg: wreck, at a temple of its demigod
+	Sail_There, // sail the course set until you arrive (the quality-of-life pass, December 1, 2026)
+	Fight_Out, // fight rounds until the encounter ends, breaking off if the hull or the crew runs low
 }
 
 HEAD_FOR_PAGE :: MENU_MAX - 2 // islands a page when they do not all fit: leaves room for More and Back
+
+SAIL_THERE_MAX :: 2000 // turns Sail there may run (it stops on arriving, or for anything that stops sailing)
 
 RATIONS :: -1 // Pick_Good's arg for the rations stall
 ALL :: 1_000_000 // Buy and Sell's arg for "as many as possible"
@@ -174,6 +179,7 @@ Item :: struct {
 	label: string,
 	cmd:   Cmd,
 	arg:   int,
+	dim:   bool, // shown greyed: there for information (a carried good this market does not want)
 }
 
 Menu :: struct {
@@ -298,6 +304,7 @@ Game :: struct {
 	n_sounds:   int,
 	log:        [LOG_LINES][LOG_LEN]u8,
 	log_len:    [LOG_LINES]int,
+	log_repeat: int, // times the newest log line has come again in a row, shown as "(x3)" (not saved)
 	menu_text:  [MENU_MAX][MENU_TEXT]u8, // storage for menu labels built on the fly
 }
 
@@ -371,7 +378,7 @@ start_world :: proc(g: ^Game, seed: u64) {
 
 add :: proc(g: ^Game, m: ^Menu, label: string, cmd: Cmd, arg := 0) {
 	assert(m.n < MENU_MAX, "menu overflow")
-	m.items[m.n] = {label, cmd, arg}
+	m.items[m.n] = {label = label, cmd = cmd, arg = arg}
 	m.n += 1
 }
 
@@ -428,6 +435,12 @@ menu :: proc(g: ^Game) -> (m: Menu) {
 					}
 				}
 			}
+			// Carried goods it does not trade, greyed (the quality-of-life pass, December 1, 2026).
+			for good in Good {
+				if is_sea_good(good) || good in g.trades[i] || g.cargo[good] == 0 {continue}
+				addf(g, &m, .Pick_Good, int(good), "%s: not wanted here", GOODS[good].name)
+				m.items[m.n - 1].dim = true
+			}
 			if carries_sea_goods(g) {add(g, &m, "Sea goods", .Open, int(Sub.Sea_Goods))}
 			addf(g, &m, .Pick_Good, RATIONS, "Rations %d (%d)", ration_price(g, i), g.rations)
 			add(g, &m, "Back", .Back)
@@ -445,11 +458,11 @@ menu :: proc(g: ^Game) -> (m: Menu) {
 		case .Deliveries:
 			for k in 0 ..< g.n_offers {
 				o := g.offers[k]
-				addf(g, &m, .Pick_Offer, k, "To %s, %d", island_name(g, o.to), o.reward)
+				addf_fit(g, &m, .Pick_Offer, k, "To %s, %d lg, %d turns, %d", "To %s, %d lg, %dt, %d", island_name(g, o.to), leagues_between(g, g.docked, o.to), o.due - g.turn, o.reward)
 			}
 			for k in 0 ..< g.n_fare_offers {
 				p := g.fare_offers[k]
-				addf(g, &m, .Pick_Fare, k, "Passage to %s, %d", island_name(g, p.to), p.fare)
+				addf_fit(g, &m, .Pick_Fare, k, "Passage to %s, %d lg, %d turns, %d", "To %s, %d lg, %dt, %d", island_name(g, p.to), leagues_between(g, g.docked, p.to), p.due - g.turn, p.fare)
 			}
 			addf(g, &m, .Open, int(Sub.Carried), "Carried: %d of %d", g.n_carried, CARRY_MAX)
 			if g.fitted[.Cabin] > 0 {addf(g, &m, .Open, int(Sub.Passengers), "Passengers: %d of %d", g.n_passengers, g.fitted[.Cabin])}
@@ -462,7 +475,13 @@ menu :: proc(g: ^Game) -> (m: Menu) {
 		case .Carried:
 			for k in 0 ..< g.n_carried {
 				d := g.carried[k]
-				addf(g, &m, .Pick_Carried, k, "%s, %d", island_name(g, d.to), pay_for(g, d))
+				left := d.due - g.turn
+				lg := g.docked != NO_ISLAND ? leagues_between(g, g.docked, d.to) : int(math.round(island_distance(g, d.to, g.ship.x, g.ship.y)))
+				if left < 0 {
+					addf(g, &m, .Pick_Carried, k, "%s, %d lg, late, %d", island_name(g, d.to), lg, pay_for(g, d))
+				} else {
+					addf_fit(g, &m, .Pick_Carried, k, "%s, %d lg, %d turns, %d", "%s, %d lg, %dt, %d", island_name(g, d.to), lg, left, pay_for(g, d))
+				}
 			}
 			add(g, &m, "Back", .Back)
 			return
@@ -483,6 +502,9 @@ menu :: proc(g: ^Game) -> (m: Menu) {
 			return
 		case .Crew, .Member, .Tavern, .Candidate, .Orders:
 			crew_menu(g, &m)
+			return
+		case .Chart, .Book, .Logbook:
+			chart_menu(g, &m)
 			return
 		case .Ship, .Ships, .Fittings, .Fare, .Passengers, .Passenger, .Cargo:
 			ship_menu(g, &m)
@@ -516,7 +538,7 @@ menu :: proc(g: ^Game) -> (m: Menu) {
 			if lots >= 5 {addf(g, &m, .Vendor_Buy, 5, "Buy %d", 5 * VENDOR_LOT)}
 			add(g, &m, "Back", .Back)
 			return
-		case .None, .Heading, .Adjust, .Speed, .Sail, .Head_For, .Dock, .Chart, .Careen, .Book, .Custom, .Logbook, .Encounter:
+		case .None, .Heading, .Adjust, .Speed, .Sail, .Head_For, .Dock, .Careen, .Custom, .Encounter:
 		}
 		ds := g.districts[g.docked] if g.docked != NO_ISLAND else {}
 		add(g, &m, "Cast off", .Undock)
@@ -528,6 +550,7 @@ menu :: proc(g: ^Game) -> (m: Menu) {
 		add(g, &m, .Shipyard in ds ? "Ship and shipyard" : "Ship", .Open, int(Sub.Ship))
 		add(g, &m, "Crew", .Open, int(Sub.Crew))
 		add(g, &m, "Cargo", .Open, int(Sub.Cargo))
+		add(g, &m, "Chart", .Open, int(Sub.Chart)) // in port too (the quality-of-life pass, December 1, 2026)
 		if d, ok := temple_here(g); ok {addf(g, &m, .Open, int(Sub.Temple), "Temple of %s", DEMIGOD_SHORT[d])}
 		if g.docked != NO_ISLAND && g.has_business[g.docked] {
 			addf(g, &m, .Open, int(Sub.Business), g.owned[g.docked] ? "Your business" : "A business for sale")
@@ -540,6 +563,7 @@ menu :: proc(g: ^Game) -> (m: Menu) {
 			add(g, &m, "Adjust heading", .Open, int(Sub.Adjust))
 			add(g, &m, "Set speed", .Open, int(Sub.Speed))
 			add(g, &m, "Sail", .Open, int(Sub.Sail))
+			if g.course != NO_ISLAND || g.wreck_course >= 0 {add(g, &m, "Sail there", .Sail_There)}
 			if any_charted(g) {add(g, &m, "Head for", .Open, int(Sub.Head_For))}
 			near: [ISLAND_MAX]int
 			if dockable(g, near[:]) > 0 {add(g, &m, "Dock", .Dock, NO_ISLAND)}
@@ -594,14 +618,9 @@ menu :: proc(g: ^Game) -> (m: Menu) {
 			n := dockable(g, near[:])
 			for j in 0 ..< n {add(g, &m, island_name(g, near[j]), .Dock, near[j])}
 			add(g, &m, "Back", .Back)
-		case .Chart:
-			add(g, &m, "Price book", .Open, int(Sub.Book))
-			add(g, &m, "Captain's log", .Open, int(Sub.Logbook))
-			add(g, &m, "Back", .Back)
+		case .Chart, .Book, .Logbook:
+			chart_menu(g, &m)
 		case .Cargo:
-			add(g, &m, "Back", .Back)
-		case .Logbook:
-			if logbook_pages(g) > 1 {addf(g, &m, .Log_Page, 0, "Page %d of %d", g.log_page % logbook_pages(g) + 1, logbook_pages(g))}
 			add(g, &m, "Back", .Back)
 		case .Crew, .Member, .Tavern, .Candidate, .Orders:
 			crew_menu(g, &m)
@@ -611,10 +630,6 @@ menu :: proc(g: ^Game) -> (m: Menu) {
 			add(g, &m, "Back", .Back)
 		case .Encounter:
 			encounter_menu(g, &m)
-		case .Book:
-			add(g, &m, "Next good", .Book_Step, 1)
-			add(g, &m, "Previous good", .Book_Step, -1)
-			add(g, &m, "Back", .Back)
 		case .Careen, .Market, .Trade, .Deliveries, .Offer, .Carried, .Carried_Detail, .Vendor, .Alley, .Custom, .Business, .Temple:
 			add(g, &m, "Back", .Back)
 		}
@@ -622,11 +637,58 @@ menu :: proc(g: ^Game) -> (m: Menu) {
 	return
 }
 
+// The chart, the price book and the captain's log, at sea or in port.
+chart_menu :: proc(g: ^Game, m: ^Menu) {
+	#partial switch g.sub {
+	case .Chart:
+		add(g, m, "Price book", .Open, int(Sub.Book))
+		add(g, m, "Captain's log", .Open, int(Sub.Logbook))
+	case .Book:
+		add(g, m, "Next good", .Book_Step, 1)
+		add(g, m, "Previous good", .Book_Step, -1)
+	case .Logbook:
+		if logbook_pages(g) > 1 {addf(g, m, .Log_Page, 0, "Page %d of %d", g.log_page % logbook_pages(g) + 1, logbook_pages(g))}
+	}
+	add(g, m, "Back", .Back)
+}
+
+// Adds the long label when it fits, else the short one (both take the same arguments).
+addf_fit :: proc(g: ^Game, m: ^Menu, cmd: Cmd, arg: int, long, short: string, args: ..any) {
+	tmp: [96]u8
+	if len(fmt.bprintf(tmp[:], long, ..args)) < MENU_TEXT {
+		addf(g, m, cmd, arg, long, ..args)
+	} else {
+		addf(g, m, cmd, arg, short, ..args)
+	}
+}
+
+// Puts the cursor on the menu's item for cmd (and arg), if it has one; else at the top.
+cursor_on :: proc(g: ^Game, cmd: Cmd, arg := 0) {
+	m := menu(g)
+	g.cursor = 0
+	for i in 0 ..< m.n {
+		if m.items[i].cmd == cmd && m.items[i].arg == arg {
+			g.cursor = i
+			return
+		}
+	}
+}
+
+// After an encounter, the sea menu's harmless choice: Sail there on a course, else Sail (the quality-of-life pass,
+// December 1, 2026: presses meant for the fight fell on Set heading and dropped the course).
+safe_sea_cursor :: proc(g: ^Game) {
+	if g.course != NO_ISLAND || g.wreck_course >= 0 {
+		cursor_on(g, .Sail_There)
+	} else {
+		cursor_on(g, .Open, int(Sub.Sail))
+	}
+}
+
 // The crew, member, tavern and candidate submenus, at sea or docked.
 crew_menu :: proc(g: ^Game, m: ^Menu) {
 	put :: proc(g: ^Game, m: ^Menu, cmd: Cmd, arg: int, label: string) {
 		assert(m.n < MENU_MAX, "menu overflow")
-		m.items[m.n] = {label, cmd, arg}
+		m.items[m.n] = {label = label, cmd = cmd, arg = arg}
 		m.n += 1
 	}
 	nb: [NAME_LEN]u8
@@ -665,7 +727,7 @@ crew_menu :: proc(g: ^Game, m: ^Menu) {
 ship_menu :: proc(g: ^Game, m: ^Menu) {
 	put :: proc(m: ^Menu, cmd: Cmd, arg: int, label: string) {
 		assert(m.n < MENU_MAX, "menu overflow")
-		m.items[m.n] = {label, cmd, arg}
+		m.items[m.n] = {label = label, cmd = cmd, arg = arg}
 		m.n += 1
 	}
 	text :: proc(g: ^Game, m: ^Menu, format: string, args: ..any) -> string {
@@ -735,7 +797,10 @@ trade_menu :: proc(g: ^Game, m: ^Menu) -> int {
 		can := buyable(g, good, 11)
 		if can >= 1 {addf(g, m, .Buy, 1, "Buy 1 at %d", your_cost(g, g.docked, good))}
 		if can >= 10 {add(g, m, "Buy 10", .Buy, 10)}
-		if can >= 2 && can != 10 {add(g, m, "Buy max", .Buy, ALL)}
+		if can >= 2 && can != 10 {
+			n, cost := buyable_cost(g, good, ALL)
+			addf(g, m, .Buy, ALL, "Buy max: %d for %d", n, cost)
+		}
 	}
 	have := g.cargo[good]
 	if have >= 1 {addf(g, m, .Sell, 1, "Sell 1 at %d", your_take(g, g.docked, good))}
@@ -759,7 +824,7 @@ carries_sea_goods :: proc(g: ^Game) -> bool {
 encounter_menu :: proc(g: ^Game, m: ^Menu) {
 	put :: proc(m: ^Menu, cmd: Cmd, arg: int, label: string) {
 		assert(m.n < MENU_MAX, "menu overflow")
-		m.items[m.n] = {label, cmd, arg}
+		m.items[m.n] = {label = label, cmd = cmd, arg = arg}
 		m.n += 1
 	}
 	f := &g.foe
@@ -783,21 +848,25 @@ encounter_menu :: proc(g: ^Game, m: ^Menu) {
 	switch f.kind {
 	case .Pirates:
 		put(m, .Fight, 0, "Fight")
+		put(m, .Fight_Out, 0, "Fight it out")
 		put(m, .Command, 0, "Take command")
 		put(m, .Flee, 0, "Flee")
 		if !f.parleyed {put(m, .Parley, 0, "Parley")}
 		put(m, .Bribe, 0, fmt.bprintf(g.menu_text[m.n][:], "Pay them %d", bribe_cost(g)))
 	case .Monster:
 		put(m, .Fight, 0, "Fight")
+		put(m, .Fight_Out, 0, "Fight it out")
 		put(m, .Command, 0, "Take command")
 		put(m, .Flee, 0, "Flee")
 	case .Whale:
 		put(m, .Fight, 0, "Hunt it")
+		put(m, .Fight_Out, 0, "Hunt it down")
 		put(m, .Command, 0, "Lead the hunt")
 		put(m, .Sail_On, 0, "Let it go")
 	case .Merfolk:
 		if f.hostile {
 			put(m, .Fight, 0, "Fight")
+			put(m, .Fight_Out, 0, "Fight it out")
 			put(m, .Command, 0, "Take command")
 			put(m, .Flee, 0, "Flee")
 		} else if f.state == .Trading {
@@ -1080,8 +1149,16 @@ do_cmd :: proc(g: ^Game, cmd: Cmd, arg: int) {
 		if g.sub != .Encounter || g.foe.state == .Distant || g.foe.state == .Trading || g.battle.on {return}
 		if g.foe.kind == .Merfolk {attack_merfolk(g)}
 		sound(g, .Clash)
-		fight_round(g)
-		g.cursor = 0
+		if !fight_round(g) {g.cursor = 0} // when it ended, end_encounter chose the cursor
+		g.want_save = true
+	case .Fight_Out:
+		if g.sub != .Encounter || g.foe.state == .Distant || g.foe.state == .Trading || g.battle.on || g.foe.kind == .Merfolk && !g.foe.hostile {return}
+		sound(g, .Clash)
+		if fight_out(g) == .Broke_Off {cursor_on(g, g.foe.kind == .Whale ? .Sail_On : .Flee)}
+		g.want_save = true
+	case .Sail_There:
+		if g.screen != .Sea || g.sub != .None || (g.course == NO_ISLAND && g.wreck_course < 0) {return}
+		sail(g, SAIL_THERE_MAX, true)
 		g.want_save = true
 	case .Command:
 		if !can_command(g) || g.battle.on {return}
@@ -1228,6 +1305,7 @@ do_cmd :: proc(g: ^Game, cmd: Cmd, arg: int) {
 		g.ship.heading = h
 		if g.ship.speed == 0 {g.ship.speed = 100}
 		logf(g, "Course for %s.", island_name(g, arg))
+		cursor_on(g, .Sail_There) // not Set heading, which would drop the course
 		g.want_save = true
 	case .Dock:
 		near: [ISLAND_MAX]int
@@ -1303,7 +1381,11 @@ do_cmd :: proc(g: ^Game, cmd: Cmd, arg: int) {
 	case .Pick_Good:
 		if g.docked == NO_ISLAND {return}
 		if arg != RATIONS && (arg < 0 || arg > int(max(Good))) {return}
-		if arg != RATIONS && Good(arg) not_in g.trades[g.docked] && !(is_sea_good(Good(arg)) && g.cargo[Good(arg)] > 0) {return}
+		if arg != RATIONS && Good(arg) not_in g.trades[g.docked] && !(is_sea_good(Good(arg)) && g.cargo[Good(arg)] > 0) {
+			sound(g, .Deny)
+			logf(g, "%s: not wanted here.", GOODS[Good(arg)].name)
+			return
+		}
 		was := g.trade_good
 		g.trade_good = arg
 		if !can_trade(g) {
@@ -1328,7 +1410,10 @@ do_cmd :: proc(g: ^Game, cmd: Cmd, arg: int) {
 			logf(g, "Bought %d for %d.", n, cost)
 			record_prices(g)
 			g.want_save = true
-			if !can_trade(g) {open(g, .Market)} // nothing more you can do with it
+			// Back to the goods with this one under the cursor (the quality-of-life pass, December 1, 2026: the cursor
+			// sat on Sell all, and one more Enter sold it all back at a loss).
+			open(g, .Market)
+			cursor_on(g, .Pick_Good, g.trade_good)
 		} else {
 			sound(g, .Deny)
 			full := g.trade_good != RATIONS && hold_used(g) + GOODS[Good(g.trade_good)].tons > hold_tons(g)
@@ -1548,6 +1633,7 @@ do_cmd :: proc(g: ^Game, cmd: Cmd, arg: int) {
 		g.ship.heading = h
 		if g.ship.speed == 0 {g.ship.speed = 100}
 		logf(g, "Course for wreck %d.", arg + 1)
+		cursor_on(g, .Sail_There)
 		g.want_save = true
 	case .Dive:
 		if g.screen != .Sea || g.sub != .None {return}
@@ -1636,10 +1722,12 @@ drop_course :: proc(g: ^Game) {
 // Sail up to turns turns along the heading at the current speed. Stops early at land, at the edge of the charts, or
 // on sighting a new island. At all stop the turns simply pass. On a course the ship steers itself each turn, keeps
 // going past sightings, and stops alongside its island.
-sail :: proc(g: ^Game, turns: int) {
+sail :: proc(g: ^Game, turns: int, until_there := false) {
 	defer report_spoiled(g)
 	for t in 0 ..< turns {
 		if g.screen != .Sea {return}
+		if until_there && g.course == NO_ISLAND && g.wreck_course < 0 {return} // the course was lost
+		fed := g.rations > 0
 		was_in_storm := in_storm(g)
 		step := effective_speed(g) / 100
 		if g.course != NO_ISLAND && g.ship.speed > 0 {
@@ -1697,6 +1785,7 @@ sail :: proc(g: ^Game, turns: int) {
 			logf(g, "Over wreck %d.", g.wreck_course + 1)
 			g.wreck_course = -1
 			open(g, .None) // so Dive is on the menu
+			cursor_on(g, .Dive)
 			return
 		}
 		if g.course != NO_ISLAND && arrived(g) {
@@ -1704,6 +1793,7 @@ sail :: proc(g: ^Game, turns: int) {
 			logf(g, "Alongside %s.", island_name(g, g.course))
 			g.course = NO_ISLAND
 			open(g, .None) // so Dock is on the menu
+			cursor_on(g, .Dock, NO_ISLAND)
 			return
 		}
 		if g.ship.speed > 0 && maybe_encounter(g) {
@@ -1713,6 +1803,11 @@ sail :: proc(g: ^Game, turns: int) {
 			} else {
 				logf(g, "%s upon you!", FOES[g.foe.kind].name)
 			}
+			return
+		}
+		if until_there && fed && g.rations == 0 {
+			sound(g, .Deny)
+			logf(g, "The food is gone!")
 			return
 		}
 		if t == turns - 1 {
@@ -1744,12 +1839,29 @@ sound :: proc(g: ^Game, s: Sound) {
 
 // Add a line to the message log, dropping the oldest. Lines longer than LOG_LEN are cut.
 logf :: proc(g: ^Game, format: string, args: ..any) {
+	// The same line again in a row counts up instead (the quality-of-life pass, December 1, 2026).
+	tmp: [LOG_LEN]u8
+	s := fmt.bprintf(tmp[:], format, ..args)
+	last := LOG_LINES - 1
+	if g.log_len[last] > 0 && g.log_repeat > 0 {
+		base := log_line(g, last)
+		if g.log_repeat > 1 {
+			if k := strings.last_index(base, " (x"); k >= 0 {base = base[:k]}
+		}
+		if base == s {
+			g.log_repeat += 1
+			n := copy(tmp[:], s)
+			line := fmt.bprintf(g.log[last][:], "%s (x%d)", string(tmp[:n]), g.log_repeat)
+			g.log_len[last] = len(line)
+			return
+		}
+	}
+	g.log_repeat = 1
 	for i in 0 ..< LOG_LINES - 1 {
 		g.log[i] = g.log[i + 1]
 		g.log_len[i] = g.log_len[i + 1]
 	}
-	s := fmt.bprintf(g.log[LOG_LINES - 1][:], format, ..args)
-	g.log_len[LOG_LINES - 1] = len(s)
+	g.log_len[last] = copy(g.log[last][:], s)
 }
 
 log_line :: proc(g: ^Game, i: int) -> string {

@@ -96,7 +96,9 @@ act :: proc(g: ^Game, a: Act) -> bool {
 	// Everyone has acted: the foe's turn.
 	hull, wounds := foe_attack(g)
 	if g.screen == .Over {return true}
-	logf(g, "Their turn: hull -%d, crew -%d.", hull, wounds)
+	hurt: [32]u8
+	h := hurt_words(hurt[:], hull, wounds)
+	if h == "" {logf(g, "Their turn: they miss.")} else {logf(g, "Their turn: %s", h)}
 	if g.foe.kind == .Pirates || g.foe.kind == .Merfolk {
 		if fighting_strength(g) * 100 < g.foe.strength * BEATEN_PERCENT {
 			beaten(g)

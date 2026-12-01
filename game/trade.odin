@@ -161,21 +161,27 @@ ration_price_at :: proc(g: ^Game, m: ^Market) -> int {
 // How many of the good (up to n) you could buy at the docked island now, prices rising as you buy, as buy would.
 // The trade menu offers only what you can buy (the user's request, November 28, 2026).
 buyable :: proc(g: ^Game, good: Good, n: int) -> int {
+	k, _ := buyable_cost(g, good, n)
+	return k
+}
+
+// As buyable, with what they would cost together (for Buy max's label: the quality-of-life pass, December 1, 2026).
+buyable_cost :: proc(g: ^Game, good: Good, n: int) -> (k, cost: int) {
 	i := g.docked
-	if i == NO_ISLAND || good not_in g.trades[i] {return 0}
+	if i == NO_ISLAND || good not_in g.trades[i] {return}
 	m := g.markets[i]
 	money, used, have := g.money, hold_used(g), g.cargo[good]
-	k := 0
 	for k < n {
 		p := cost_at(g, i, &m, good)
 		if p > money || used + GOODS[good].tons > hold_tons(g) || have >= CARGO_MAX {break}
 		money -= p
+		cost += p
 		used += GOODS[good].tons
 		have += 1
 		k += 1
 		nudge(&m.supply, GOODS[good].recipe, -1)
 	}
-	return k
+	return
 }
 
 // How many lots of rations (up to n) you could buy now, as buy_rations would.
