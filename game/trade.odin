@@ -186,20 +186,26 @@ buyable_cost :: proc(g: ^Game, good: Good, n: int) -> (k, cost: int) {
 
 // How many lots of rations (up to n) you could buy now, as buy_rations would.
 ration_lots :: proc(g: ^Game, n: int) -> int {
+	k, _ := ration_lots_cost(g, n)
+	return k
+}
+
+// The same, with what those lots would cost (the QA pass, December 2, 2026: "Buy 100" gave no price).
+ration_lots_cost :: proc(g: ^Game, n: int) -> (k, cost: int) {
 	i := g.docked
-	if i == NO_ISLAND {return 0}
+	if i == NO_ISLAND {return}
 	m := g.markets[i]
 	money, rations := g.money, g.rations
-	k := 0
 	for k < n {
 		p := ration_price_at(g, &m)
 		if p > money || rations + RATION_LOT > RATIONS_MAX || hold_used(g) - ration_tons(g.rations) + ration_tons(rations + RATION_LOT) > hold_tons(g) {break}
 		money -= p
+		cost += p
 		rations += RATION_LOT
 		k += 1
 		nudge(&m.supply, #partial [Commodity]int{.Grain = 1}, -1)
 	}
-	return k
+	return
 }
 
 // The season's effect on a commodity's price, as a factor (Phase 9).
@@ -335,6 +341,22 @@ paid_for :: proc(asked: int) -> int {
 	return max(1, asked * (100 - DISCOUNT) / 100)
 }
 
+// The price book in your own prices (the QA pass, December 2, 2026: it showed the island's list price, a point or two
+// from the market's "Buy 1 at" and "Sell 1 at"). Where you are docked, exactly what the market says; elsewhere, the
+// list price recorded when you docked there, after your bargaining and the island's regard for you now.
+book_buy :: proc(g: ^Game, i: int, good: Good) -> int {
+	if i == g.docked {return your_cost(g, i, good)}
+	p := g.seen[i].price[good] * (100 - bargain_percent(g)) / 100
+	return max(1, p * (100 - REGARD_PRICE * regard_step(g, i)) / 100)
+}
+
+book_sell :: proc(g: ^Game, i: int, good: Good) -> int {
+	if i == g.docked {return your_take(g, i, good)}
+	p := paid_for(g.seen[i].price[good]) * (100 + bargain_percent(g)) / 100
+	p = p * (100 + REGARD_PRICE * regard_step(g, i)) / 100
+	return max(1, min(p, book_buy(g, i, good)))
+}
+
 // Islands with a recorded price for the good, dearest first (best to sell at). Returns how many were written.
 book_rows :: proc(g: ^Game, good: Good, out: []int) -> int {
 	all: [ISLAND_MAX]int
@@ -342,7 +364,7 @@ book_rows :: proc(g: ^Game, good: Good, out: []int) -> int {
 	for i in 0 ..< g.n_islands {
 		if g.seen[i].turn == NEVER_SEEN || good not_in g.trades[i] {continue}
 		pos := n
-		for pos > 0 && g.seen[all[pos - 1]].price[good] < g.seen[i].price[good] {
+		for pos > 0 && book_sell(g, all[pos - 1], good) < book_sell(g, i, good) {
 			all[pos] = all[pos - 1]
 			pos -= 1
 		}

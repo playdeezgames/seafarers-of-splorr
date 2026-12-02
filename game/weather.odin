@@ -270,7 +270,7 @@ feed_rats :: proc(g: ^Game) {
 				if g.cargo[good] == 0 {continue}
 				if pick == 0 {
 					g.cargo[good] -= 1
-					g.spoiled += 1
+					g.spoiled[good] += 1
 					break
 				}
 				pick -= 1

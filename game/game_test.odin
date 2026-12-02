@@ -292,7 +292,9 @@ menus_and_head_for_list :: proc(t: ^testing.T) {
 	testing.expect_value(t, m.items[m.n - 1].cmd, Cmd.Back)
 	input(g, .Back)
 	testing.expect_value(t, g.sub, Sub.None)
-	input(g, .Back)
+	input(g, .Back) // nowhere further back at sea (the QA pass, December 2, 2026)
+	testing.expect_value(t, g.screen, Screen.Sea)
+	do_cmd(g, .To_Title, 0)
 	testing.expect_value(t, g.screen, Screen.Title)
 	testing.expect_value(t, menu(g).items[0].cmd, Cmd.Continue)
 	choose(g, 9) // out of range is refused
@@ -1124,7 +1126,7 @@ delivery_state_round_trips :: proc(t: ^testing.T) {
 }
 
 @(test)
-the_price_book_records_on_docking_and_trading :: proc(t: ^testing.T) {
+the_price_book_records_on_docking :: proc(t: ^testing.T) {
 	g := new(Game)
 	defer free(g)
 	trading_post(g) // docked at the home port, which trades flour, timber and pepper at par
@@ -1135,7 +1137,7 @@ the_price_book_records_on_docking_and_trading :: proc(t: ^testing.T) {
 	testing.expect_value(t, g.seen[1].turn, NEVER_SEEN)
 	do_cmd(g, .Pick_Good, int(Good.Flour))
 	do_cmd(g, .Buy, 50)
-	testing.expect(t, g.seen[0].price[.Flour] > 6) // trading updates the record
+	testing.expect_value(t, g.seen[0].price[.Flour], 6) // your own trading leaves the record as you found it (the QA pass, December 2, 2026)
 	// Away from the island the record stays as it was, with its turn.
 	g.turn = 40
 	g.markets[0].demand[.Grain] = 3000
@@ -1157,6 +1159,7 @@ book_rows_sort_dearest_first :: proc(t: ^testing.T) {
 	g.seen[1].price[.Pepper] = 50
 	g.seen[2].price[.Pepper] = 40
 	g.seen[3].turn = NEVER_SEEN // never docked: not listed
+	g.docked = NO_ISLAND // at sea: the recorded prices
 	rows: [ISLAND_MAX]int
 	n := book_rows(g, .Pepper, rows[:])
 	testing.expect_value(t, n, 3)
@@ -2360,6 +2363,7 @@ encounter_state_round_trips :: proc(t: ^testing.T) {
 	testing.expect_value(t, save_decode(h, buf[:]), Load_Error.None)
 	hf, gf := h.foe, g.foe
 	hf.odds, gf.odds = 0, 0 // the odds are not saved; loading works them out again
+	hf.cost_hull, gf.cost_hull, hf.cost_crew, gf.cost_crew = 0, 0, 0, 0 // nor what a fight costs
 	testing.expect(t, hf == gf)
 	testing.expect(t, h.cargo == g.cargo)
 	do_cmd(h, .Continue, 0)
@@ -2616,7 +2620,11 @@ rats_come_aboard_breed_and_feed :: proc(t: ^testing.T) {
 	testing.expect(t, h.rations < 1000 - 25 - 4 * 20) // 100 rats eat five a turn
 	testing.expect(t, h.cargo[.Flour] < 40)
 	testing.expect_value(t, h.cargo[.Pepper], 5) // they don't eat pepper
-	testing.expect_value(t, h.spoiled, 0) // reported
+	testing.expect(t, h.spoiled == {}) // reported
+	// Naming the goods (the QA pass, December 2, 2026).
+	found := false
+	for k in 0 ..< LOG_LINES {if strings.has_prefix(log_line(h, k), "Rats spoiled ") && strings.contains(log_line(h, k), " flour") {found = true}}
+	testing.expect(t, found)
 	testing.expect(t, h.rats <= RATS_MAX)
 }
 
@@ -4085,4 +4093,142 @@ chart_in_port_food_turns_and_delivery_lines :: proc(t: ^testing.T) {
 	g.rats = RAT_APPETITE
 	n, _ = food_turns(g)
 	testing.expect_value(t, n, 50)
+}
+
+// The QA pass of December 2, 2026.
+@(test)
+fight_it_out_breaks_off_before_pirates_win :: proc(t: ^testing.T) {
+	g := new(Game)
+	defer free(g)
+	robbed, broke := 0, 0
+	for seed in 0 ..< 40 {
+		open_sea(g)
+		g.rng = rng_make(u64(seed) * 7919 + 1)
+		g.money = 500
+		begin_encounter(g, .Pirates)
+		g.foe.state = .Close
+		g.foe.hp, g.foe.hp_max = 10_000, 10_000 // one it cannot beat
+		do_cmd(g, .Fight_Out, 0)
+		if g.screen != .Sea {continue}
+		if g.foe.kind == .None {
+			robbed += 1
+		} else {
+			broke += 1
+			testing.expect_value(t, g.money, 500)
+			testing.expect_value(t, menu(g).items[g.cursor].cmd, Cmd.Flee)
+		}
+	}
+	testing.expectf(t, robbed == 0 && broke == 40, "broke off %d, robbed %d", broke, robbed)
+	// With a crew it fights some rounds first, and still never loses to them.
+	robbed, broke = 0, 0
+	rounds := 0
+	for seed in 0 ..< 40 {
+		open_sea(g)
+		g.rng = rng_make(u64(seed) * 7919 + 1)
+		g.money = 500
+		for _ in 0 ..< 4 {g.crew[g.n_crew] = g.crew[0]; g.n_crew += 1}
+		begin_encounter(g, .Pirates)
+		g.foe.state = .Close
+		g.foe.hp, g.foe.hp_max = 10_000, 10_000
+		start := fighting_strength(g)
+		do_cmd(g, .Fight_Out, 0)
+		if g.foe.kind == .None {robbed += 1} else {broke += 1}
+		if fighting_strength(g) < start {rounds += 1}
+	}
+	testing.expectf(t, robbed == 0 && rounds > 30, "robbed %d, fought %d", robbed, rounds)
+}
+
+@(test)
+fight_card_costs_and_labels :: proc(t: ^testing.T) {
+	g := new(Game)
+	defer free(g)
+	open_sea(g)
+	begin_encounter(g, .Whale)
+	testing.expect(t, g.foe.cost_hull > 0) // a whale's blows fall on the hull
+	testing.expect_value(t, g.foe.cost_crew, 0)
+	g.foe.state = .Close
+	testing.expect_value(t, menu(g).items[0].label, "Strike once")
+	end_encounter(g)
+	g.money = 0
+	begin_encounter(g, .Pirates)
+	g.foe.state = .Close
+	m := menu(g)
+	testing.expect_value(t, m.items[0].label, "Fight a round")
+	for k in 0 ..< m.n {if m.items[k].cmd == .Bribe {testing.expect(t, m.items[k].dim)}} // greyed: you can't pay
+	g.money = 1000
+	m = menu(g)
+	for k in 0 ..< m.n {if m.items[k].cmd == .Bribe {testing.expect(t, !m.items[k].dim)}}
+}
+
+@(test)
+sell_all_leaves_the_cursor_on_back :: proc(t: ^testing.T) {
+	g := new(Game)
+	defer free(g)
+	trading_post(g)
+	g.money = 1000
+	g.cargo[.Flour] = 6
+	do_cmd(g, .Pick_Good, int(Good.Flour))
+	m := menu(g)
+	want := fmt.tprintf("Sell all: 6 for %d", sale_value(g, 0, .Flour, 6))
+	ok := false
+	for k in 0 ..< m.n {if m.items[k].cmd == .Sell && m.items[k].arg == ALL {ok = m.items[k].label == want}}
+	testing.expect(t, ok)
+	do_cmd(g, .Sell, ALL)
+	testing.expect_value(t, g.sub, Sub.Trade) // you could still buy
+	testing.expect_value(t, menu(g).items[g.cursor].cmd, Cmd.Back)
+	// Rations say what they cost.
+	do_cmd(g, .Back, 0)
+	do_cmd(g, .Pick_Good, RATIONS)
+	m = menu(g)
+	testing.expect_value(t, m.items[1].label, fmt.tprintf("Buy 100 for %d", lot_cost(g, 10)))
+	cost := lot_cost(g, 10)
+	money := g.money
+	do_cmd(g, .Buy, 10)
+	testing.expect_value(t, money - g.money, cost)
+}
+
+@(test)
+price_book_in_your_prices :: proc(t: ^testing.T) {
+	g := new(Game)
+	defer free(g)
+	trading_post(g)
+	record_prices(g)
+	g.crew[0].skills[.Bargain] = 85 // a few percent off
+	testing.expect_value(t, book_buy(g, 0, .Flour), your_cost(g, 0, .Flour)) // here: just what the market says
+	testing.expect_value(t, book_sell(g, 0, .Flour), your_take(g, 0, .Flour))
+	asked := g.seen[0].price[.Flour]
+	g.docked = NO_ISLAND
+	testing.expect(t, book_buy(g, 0, .Flour) < asked) // away: the recorded price, after your bargaining
+	testing.expect(t, book_sell(g, 0, .Flour) <= book_buy(g, 0, .Flour))
+}
+
+@(test)
+island_marks_only_where_you_have_docked :: proc(t: ^testing.T) {
+	g := new(Game)
+	defer free(g)
+	busy_port(g)
+	record_prices(g)
+	ms := island_marks(g, 0)
+	testing.expect(t, ms >= {.Delivery_Service, .Street_Vendor, .Dark_Alley})
+	other := 1
+	g.districts[other] = {.Shipyard}
+	testing.expect(t, island_marks(g, other) == {}) // never docked there
+	g.seen[other].turn = 3
+	testing.expect(t, .Shipyard in island_marks(g, other))
+	testing.expect(t, island_marks(g, -1) == {})
+}
+
+@(test)
+late_deliveries_say_so :: proc(t: ^testing.T) {
+	g := new(Game)
+	defer free(g)
+	busy_port(g)
+	g.carried[0] = {from = 1, to = 0, reward = 100, due = 5}
+	g.carried[1] = {from = 1, to = 0, reward = 60, due = 50}
+	g.n_carried = 2
+	g.turn = 20
+	done, paid, late := complete_deliveries(g)
+	testing.expect_value(t, done, 2)
+	testing.expect_value(t, paid, 50 + 60)
+	testing.expect_value(t, late, 1)
 }

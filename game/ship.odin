@@ -183,8 +183,8 @@ fare_for :: proc(g: ^Game, p: Passenger) -> int {
 	return g.turn <= p.due ? p.fare : p.fare / 2
 }
 
-// Lands every passenger bound for the docked island. Returns how many and what they paid.
-land_passengers :: proc(g: ^Game) -> (count, paid: int) {
+// Lands every passenger bound for the docked island. Returns how many, what they paid, and how many were late.
+land_passengers :: proc(g: ^Game) -> (count, paid, late: int) {
 	k := 0
 	for k < g.n_passengers {
 		p := g.passengers[k]
@@ -196,6 +196,7 @@ land_passengers :: proc(g: ^Game) -> (count, paid: int) {
 		g.money = min(g.money + f, MONEY_MAX)
 		paid += f
 		count += 1
+		if g.turn > p.due {late += 1}
 		for j in k ..< g.n_passengers - 1 {g.passengers[j] = g.passengers[j + 1]}
 		g.n_passengers -= 1
 	}

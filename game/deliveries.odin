@@ -15,6 +15,44 @@ District :: enum u8 {
 	Shipyard, // Phase 7: repairs, ships and fittings; its own stream too
 }
 
+// What you know an island has, for the little symbols in Head for and on the chart (the QA pass, December 2, 2026:
+// nothing remembered where the shipyards were). Only islands you have docked at; it is all from the seed.
+Mark :: enum u8 {
+	Shipyard,
+	Tavern,
+	Dark_Alley,
+	Delivery_Service,
+	Street_Vendor,
+	Temple,
+	School,
+	Business,
+}
+
+MARK_NAMES := [Mark]string {
+	.Shipyard         = "shipyard",
+	.Tavern           = "tavern",
+	.Dark_Alley       = "dark alley",
+	.Delivery_Service = "deliveries",
+	.Street_Vendor    = "vendor",
+	.Temple           = "temple",
+	.School           = "school",
+	.Business         = "business",
+}
+
+island_marks :: proc(g: ^Game, i: int) -> (marks: bit_set[Mark]) {
+	if i < 0 || i >= g.n_islands || g.seen[i].turn == NEVER_SEEN {return}
+	ds := g.districts[i]
+	if .Shipyard in ds {marks += {.Shipyard}}
+	if .Tavern in ds {marks += {.Tavern}}
+	if .Dark_Alley in ds {marks += {.Dark_Alley}}
+	if .Delivery_Service in ds {marks += {.Delivery_Service}}
+	if .Street_Vendor in ds {marks += {.Street_Vendor}}
+	if g.has_temple[i] {marks += {.Temple}}
+	if g.schools[i] != {} {marks += {.School}}
+	if g.has_business[i] {marks += {.Business}}
+	return
+}
+
 DISTRICT_CHANCE := [District]int {
 	.Delivery_Service = 70,
 	.Street_Vendor    = 60,
@@ -122,8 +160,8 @@ pay_for :: proc(g: ^Game, d: Delivery) -> int {
 	return g.turn <= d.due ? d.reward : d.reward / 2
 }
 
-// Hands over every delivery for the docked island. Returns how many and what they paid.
-complete_deliveries :: proc(g: ^Game) -> (count, paid: int) {
+// Hands over every delivery for the docked island. Returns how many, what they paid, and how many were late.
+complete_deliveries :: proc(g: ^Game) -> (count, paid, late: int) {
 	k := 0
 	for k < g.n_carried {
 		d := g.carried[k]
@@ -136,6 +174,7 @@ complete_deliveries :: proc(g: ^Game) -> (count, paid: int) {
 		g.money = min(g.money + p, MONEY_MAX)
 		paid += p
 		count += 1
+		if g.turn > d.due {late += 1}
 		g.deliveries_made += 1
 		abandon(g, k)
 	}

@@ -14,7 +14,7 @@ VIEW_TILES :: 24 // the sea view is 24 by 24 tiles on the left
 PANEL_X :: 480 // the menu panel fills the rest
 LINE :: 14 // m6x11 line height
 MENU_Y :: 64 // baseline of the first menu line
-MENU_MAX :: 20 // number keys reach the first nine; the rest by arrows or a tap (no longer nine: the user, November 28, 2026)
+MENU_MAX :: 20 // arrows, Enter or a tap (the number keys went in the QA pass of December 2, 2026)
 MENU_TEXT :: 44
 LOG_LINES :: 8
 LOG_Y :: LOGICAL_H - 4 - (LOG_LINES - 1) * LINE // baseline of the oldest log line
@@ -180,6 +180,7 @@ Item :: struct {
 	cmd:   Cmd,
 	arg:   int,
 	dim:   bool, // shown greyed: there for information (a carried good this market does not want)
+	marks: bit_set[Mark], // little symbols after the label: what an island has (Head for)
 }
 
 Menu :: struct {
@@ -294,7 +295,7 @@ Game :: struct {
 	storms:     [STORMS_MAX]Storm,
 	n_storms:   int,
 	rats:       int,
-	spoiled:    int, // cargo the rats have spoiled since the last report (not saved)
+	spoiled:    [Good]int, // cargo the rats have spoiled since the last report, by good (not saved)
 	weather_off: bool, // tests: no wind, storms or rats
 	muted:      bool, // mirrors the page's mute setting, for the menu label
 	// Requests to the web layer, cleared by it.
@@ -610,6 +611,7 @@ menu :: proc(g: ^Game) -> (m: Menu) {
 				i := near[j]
 				d := int(math.round(island_distance(g, i, g.ship.x, g.ship.y)))
 				addf(g, &m, .Head_For, i, "%s%s %d %s", is_destination(g, i) ? "*" : "", island_name(g, i), d, compass(bearing_to(g, i)))
+				m.items[m.n - 1].marks = island_marks(g, i)
 			}
 			if pages > 1 {addf(g, &m, .Next_Page, 0, "More (page %d of %d)", g.page % pages + 1, pages)}
 			add(g, &m, "Back", .Back)
@@ -786,17 +788,21 @@ ship_menu :: proc(g: ^Game, m: ^Menu) {
 trade_menu :: proc(g: ^Game, m: ^Menu) -> int {
 	n0 := m.n
 	if g.trade_good == RATIONS {
+		// Each with its cost (the QA pass, December 2, 2026).
 		lots := ration_lots(g, 50)
-		if lots >= 1 {add(g, m, "Buy 10 rations", .Buy, 1)}
-		if lots >= 10 {add(g, m, "Buy 100", .Buy, 10)}
-		if lots >= 50 {add(g, m, "Buy 500", .Buy, 50)}
+		if lots >= 1 {addf(g, m, .Buy, 1, "Buy 10 rations for %d", lot_cost(g, 1))}
+		if lots >= 10 {addf(g, m, .Buy, 10, "Buy 100 for %d", lot_cost(g, 10))}
+		if lots >= 50 {addf(g, m, .Buy, 50, "Buy 500 for %d", lot_cost(g, 50))}
 		return m.n - n0
 	}
 	good := Good(g.trade_good)
 	if !is_sea_good(good) {
 		can := buyable(g, good, 11)
 		if can >= 1 {addf(g, m, .Buy, 1, "Buy 1 at %d", your_cost(g, g.docked, good))}
-		if can >= 10 {add(g, m, "Buy 10", .Buy, 10)}
+		if can >= 10 {
+			_, cost := buyable_cost(g, good, 10)
+			addf(g, m, .Buy, 10, "Buy 10 for %d", cost)
+		}
 		if can >= 2 && can != 10 {
 			n, cost := buyable_cost(g, good, ALL)
 			addf(g, m, .Buy, ALL, "Buy max: %d for %d", n, cost)
@@ -804,9 +810,14 @@ trade_menu :: proc(g: ^Game, m: ^Menu) -> int {
 	}
 	have := g.cargo[good]
 	if have >= 1 {addf(g, m, .Sell, 1, "Sell 1 at %d", your_take(g, g.docked, good))}
-	if have >= 10 {add(g, m, "Sell 10", .Sell, 10)}
-	if have >= 2 && have != 10 {add(g, m, "Sell all", .Sell, ALL)}
+	if have >= 10 {addf(g, m, .Sell, 10, "Sell 10 for %d", sale_value(g, g.docked, good, 10))}
+	if have >= 2 && have != 10 {addf(g, m, .Sell, ALL, "Sell all: %d for %d", have, sale_value(g, g.docked, good, have))}
 	return m.n - n0
+}
+
+lot_cost :: proc(g: ^Game, n: int) -> int {
+	_, cost := ration_lots_cost(g, n)
+	return cost
 }
 
 // True when the trade menu for the picked good has anything in it.
@@ -822,9 +833,9 @@ carries_sea_goods :: proc(g: ^Game) -> bool {
 
 // The round menu for whatever was met at sea.
 encounter_menu :: proc(g: ^Game, m: ^Menu) {
-	put :: proc(m: ^Menu, cmd: Cmd, arg: int, label: string) {
+	put :: proc(m: ^Menu, cmd: Cmd, arg: int, label: string, dim := false) {
 		assert(m.n < MENU_MAX, "menu overflow")
-		m.items[m.n] = {label = label, cmd = cmd, arg = arg}
+		m.items[m.n] = {label = label, cmd = cmd, arg = arg, dim = dim}
 		m.n += 1
 	}
 	f := &g.foe
@@ -847,26 +858,26 @@ encounter_menu :: proc(g: ^Game, m: ^Menu) {
 	}
 	switch f.kind {
 	case .Pirates:
-		put(m, .Fight, 0, "Fight")
-		put(m, .Fight_Out, 0, "Fight it out")
+		put(m, .Fight, 0, "Fight a round")
+		put(m, .Fight_Out, 0, "Fight it out", could_be_beaten(g)) // greyed when a round could lose it
 		put(m, .Command, 0, "Take command")
 		put(m, .Flee, 0, "Flee")
 		if !f.parleyed {put(m, .Parley, 0, "Parley")}
-		put(m, .Bribe, 0, fmt.bprintf(g.menu_text[m.n][:], "Pay them %d", bribe_cost(g)))
+		put(m, .Bribe, 0, fmt.bprintf(g.menu_text[m.n][:], "Pay them %d", bribe_cost(g)), g.money < bribe_cost(g)) // greyed when you can't (the QA pass, December 2, 2026)
 	case .Monster:
-		put(m, .Fight, 0, "Fight")
-		put(m, .Fight_Out, 0, "Fight it out")
+		put(m, .Fight, 0, "Fight a round")
+		put(m, .Fight_Out, 0, "Fight it out", could_be_beaten(g)) // greyed when a round could lose it
 		put(m, .Command, 0, "Take command")
 		put(m, .Flee, 0, "Flee")
 	case .Whale:
-		put(m, .Fight, 0, "Hunt it")
+		put(m, .Fight, 0, "Strike once")
 		put(m, .Fight_Out, 0, "Hunt it down")
 		put(m, .Command, 0, "Lead the hunt")
 		put(m, .Sail_On, 0, "Let it go")
 	case .Merfolk:
 		if f.hostile {
-			put(m, .Fight, 0, "Fight")
-			put(m, .Fight_Out, 0, "Fight it out")
+			put(m, .Fight, 0, "Fight a round")
+			put(m, .Fight_Out, 0, "Fight it out", could_be_beaten(g)) // greyed when a round could lose it
 			put(m, .Command, 0, "Take command")
 			put(m, .Flee, 0, "Flee")
 		} else if f.state == .Trading {
@@ -925,6 +936,10 @@ input :: proc(g: ^Game, a: Action) {
 	case .Back:
 		if g.sub != .None {
 			do_cmd(g, .Back, 0)
+		} else if g.screen == .Sea || g.screen == .Docked {
+			// Nowhere further back: Back to title is on the menu (the QA pass, December 2, 2026: one stray Esc left the
+			// voyage).
+			sound(g, .Deny)
 		} else if g.screen != .Title {
 			do_cmd(g, .To_Title, 0)
 		} else {
@@ -933,7 +948,7 @@ input :: proc(g: ^Game, a: Action) {
 	}
 }
 
-// Pick menu item i (a number key, a tap or Confirm).
+// Pick menu item i (a tap or Confirm).
 choose :: proc(g: ^Game, i: int) {
 	m := menu(g)
 	if i < 0 || i >= m.n {
@@ -1341,14 +1356,23 @@ do_cmd :: proc(g: ^Game, cmd: Cmd, arg: int) {
 		}
 		log_beach(g)
 		if g.seen[target].turn == NEVER_SEEN {note(g, .Landfall, target, 0)}
-		if done, paid := complete_deliveries(g); done > 0 {
+		if done, paid, late := complete_deliveries(g); done > 0 {
 			sound(g, .Coins)
-			logf(g, "Delivered %d: paid %d.", done, paid)
+			// Saying so when late, at half pay (the QA pass, December 2, 2026).
+			switch {
+			case late == 0: logf(g, "Delivered %d: paid %d.", done, paid)
+			case late == done: logf(g, "Delivered %d, late: paid %d (half).", done, paid)
+			case: logf(g, "Delivered %d, %d late (half pay): paid %d.", done, late, paid)
+			}
 			note(g, .Delivered, target, paid)
 		}
-		if landed, fares := land_passengers(g); landed > 0 {
+		if landed, fares, late := land_passengers(g); landed > 0 {
 			sound(g, .Coins)
-			logf(g, "Landed %d: fares %d.", landed, fares)
+			switch {
+			case late == 0: logf(g, "Landed %d: fares %d.", landed, fares)
+			case late == landed: logf(g, "Landed %d, late: fares %d (half).", landed, fares)
+			case: logf(g, "Landed %d, %d late (half fare): fares %d.", landed, late, fares)
+			}
 			note(g, .Passage, target, fares)
 		}
 		if w := settle_crew(g); w > 0 {logf(g, "Wages paid: %d.", w)}
@@ -1408,7 +1432,6 @@ do_cmd :: proc(g: ^Game, cmd: Cmd, arg: int) {
 		if n > 0 {
 			sound(g, .Coins)
 			logf(g, "Bought %d for %d.", n, cost)
-			record_prices(g)
 			g.want_save = true
 			// Back to the goods with this one under the cursor (the quality-of-life pass, December 1, 2026: the cursor
 			// sat on Sell all, and one more Enter sold it all back at a loss).
@@ -1426,11 +1449,16 @@ do_cmd :: proc(g: ^Game, cmd: Cmd, arg: int) {
 			sound(g, .Coins)
 			logf(g, "Sold %d for %d.", n, takings)
 			if takings >= BIG_SALE {note(g, .Sold, g.docked, takings)}
-			record_prices(g)
 			g.want_save = true
 			// Nothing more you can do with it: back to the market (for a sea good, the sea goods, or the market when there
 			// are none left).
-			if !can_trade(g) {open(g, is_sea_good(Good(g.trade_good)) ? .Sea_Goods : .Market)}
+			if !can_trade(g) {
+				open(g, is_sea_good(Good(g.trade_good)) ? .Sea_Goods : .Market)
+			} else if g.cargo[Good(g.trade_good)] == 0 {
+				// None left, but you could buy: the cursor onto Back, not onto Buy max (the QA pass, December 2, 2026: one
+				// more Enter after Sell all bought it all back).
+				cursor_on(g, .Back)
+			}
 		} else {
 			sound(g, .Deny)
 			logf(g, "None aboard to sell.")
@@ -1702,10 +1730,29 @@ refresh_odds :: proc(g: ^Game) {
 }
 
 // Tells of cargo the rats spoiled since the last report.
+// Naming the goods (the QA pass, December 2, 2026: "Rats spoiled 1 cargo.").
 report_spoiled :: proc(g: ^Game) {
-	if g.spoiled == 0 || g.screen == .Over {return}
-	logf(g, "Rats spoiled %d cargo.", g.spoiled)
-	g.spoiled = 0
+	if g.spoiled == {} || g.screen == .Over {
+		g.spoiled = {}
+		return
+	}
+	buf: [96]u8
+	at := copy(buf[:], "Rats spoiled")
+	first := true
+	for good in Good {
+		n := g.spoiled[good]
+		if n == 0 {continue}
+		at += len(fmt.bprintf(buf[at:], first ? " %d " : ", %d ", n))
+		name := GOODS[good].name
+		for c, j in transmute([]u8)name {
+			if at >= len(buf) - 1 {break}
+			buf[at] = j == 0 && c >= 'A' && c <= 'Z' ? c + 32 : c
+			at += 1
+		}
+		first = false
+	}
+	logf(g, "%s.", string(buf[:min(at, len(buf) - 1)]))
+	g.spoiled = {}
 }
 
 drop_course :: proc(g: ^Game) {

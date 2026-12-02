@@ -1,6 +1,7 @@
 package game
 
 import "core:fmt"
+import "core:slice"
 
 // Things at sea and combat (Phase 8). The user chose encounters sprung while sailing, about one every fifty turns under
 // way; fights in menu rounds; a lost fight costs hull, crew and cargo; and merfolk who trade pearls and coral
@@ -19,6 +20,7 @@ MER_WANTS :: 10 // and buy at most ten of your goods
 ENCOUNTER_CHANCE :: 2 // percent a turn under way: about one every fifty turns
 PIRATE_PRIZE :: 100 // pirates leave alone a hold worth less than this at base value (the third QA pass, November 30, 2026)
 BEATEN_PERCENT :: 60
+BREAK_OFF_PERCENT :: 70 // Fight it out stops below this (the QA pass, December 2, 2026), and before a round that could see you beaten
 
 Foe_Kind :: enum u8 {
 	None,
@@ -68,6 +70,8 @@ Encounter :: struct {
 	coral:    int,
 	wants:    int, // merfolk: how many of your goods they will still buy
 	odds:     int, // percent of practice fights won from here, for the encounter card (not saved; worked out again)
+	cost_hull: int, // the practice fights' median hull and crew health lost (the QA pass, December 2, 2026; not saved)
+	cost_crew: int,
 }
 
 is_sea_good :: proc(good: Good) -> bool {return good >= .Whale_Oil}
@@ -196,6 +200,7 @@ fight_odds :: proc(g: ^Game) -> int {
 	simulating = true
 	defer simulating = false
 	won := 0
+	hulls, crews: [ODDS_TRIALS]int
 	for k in 0 ..< ODDS_TRIALS {
 		sim = g^
 		sim.rng = rng_make(g.rng.state ~ u64(k + 1) * 0x9E37_79B9_7F4A_7C15)
@@ -203,7 +208,14 @@ fight_odds :: proc(g: ^Game) -> int {
 		money := sim.money
 		for _ in 0 ..< ODDS_ROUNDS {if fight_round(&sim) {break}}
 		if sim.screen != .Over && sim.foe.kind == .None && sim.money >= money {won += 1}
+		hulls[k] = max(g.hull - sim.hull, 0)
+		crews[k] = max(fighting_strength(g) - fighting_strength(&sim), 0)
 	}
+	// What a fight usually costs (the QA pass, December 2, 2026: a whale at 100% took a quarter of the hull).
+	slice.sort(hulls[:])
+	slice.sort(crews[:])
+	g.foe.cost_hull = hulls[ODDS_TRIALS / 2]
+	g.foe.cost_crew = crews[ODDS_TRIALS / 2]
 	return won * 100 / ODDS_TRIALS
 }
 
@@ -256,20 +268,28 @@ hurt_words :: proc(buf: []u8, hull, wounds: int) -> string {
 }
 
 // Fight it out (the quality-of-life pass, December 1, 2026: a whale took ten presses): rounds until the encounter
-// ends, breaking off after a round that leaves the hull or the captain below a third, or the fighters below half
-// their strength, so you can still flee.
+// ends, breaking off after a round that leaves the hull or the captain below a third, or the fighters below 70% of
+// their strength, and against pirates and merfolk before any round whose worst could see you beaten, so you can
+// still flee or pay.
 FIGHT_ROUNDS :: 60
 Fight_End :: enum u8 {Over, Broke_Off}
 
 fight_out :: proc(g: ^Game) -> Fight_End {
 	for _ in 0 ..< FIGHT_ROUNDS {
+		// Against pirates and merfolk, not a round that could see you beaten (the QA pass, December 2, 2026: breaking
+		// off after the round was too late, as one round can take 60 health).
+		if could_be_beaten(g) {
+			sound(g, .Deny)
+			logf(g, "You break off: one bad round and they'd win.")
+			return .Broke_Off
+		}
 		if g.foe.kind == .Merfolk {attack_merfolk(g)}
 		if fight_round(g) {return .Over}
 		low := ""
 		switch {
 		case g.hull * 3 < hull_max(g): low = "the hull"
 		case g.health * 3 < STAT_MAX: low = "your health"
-		case fighting_strength(g) * 2 < g.foe.strength: low = "the crew"
+		case fighting_strength(g) * 100 < g.foe.strength * BREAK_OFF_PERCENT: low = "the crew"
 		}
 		if low != "" {
 			sound(g, .Deny)
@@ -278,6 +298,13 @@ fight_out :: proc(g: ^Game) -> Fight_End {
 		}
 	}
 	return .Broke_Off
+}
+
+// True when the foe's worst round would leave your fighters below the line where pirates and merfolk beat you.
+could_be_beaten :: proc(g: ^Game) -> bool {
+	if g.foe.kind != .Pirates && g.foe.kind != .Merfolk {return false}
+	info := FOES[g.foe.kind]
+	return (fighting_strength(g) - info.attacks * info.wound_hi) * 100 < g.foe.strength * BEATEN_PERCENT
 }
 
 win_fight :: proc(g: ^Game) {

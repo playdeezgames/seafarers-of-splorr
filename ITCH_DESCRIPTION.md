@@ -42,7 +42,7 @@ would sell for.
 
 ### How to play
 
-Arrows or W and S move through the menu, Enter chooses, Esc goes back, the number keys pick an item, M mutes. A
+Arrows or W and S move through the menu, Enter chooses, Esc goes back, M mutes. A
 gamepad works too, and you can click or tap the menu.
 
 **AI disclosure:** made with Claude Code. Claude wrote the code and the text, drew the ship and the cover from the game's

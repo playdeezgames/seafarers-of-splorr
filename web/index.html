@@ -18,7 +18,7 @@
 <footer>
   Seafarers of SPLORR!! by TheGrumpyGameDev. Tiles: Bountiful Bits by VEXED (CC0). Font m6x11 by Daniel Linssen.
   Made in Odin by an AI agent (Claude Code) at the author's direction.<span class="ll-only" hidden> Feedback by LootLocker.</span><br>
-  Keys: arrows or W/S, Enter, Esc, 1 to 9, M to mute.<br>
+  Keys: arrows or W/S, Enter, Esc, M to mute.<br>
   <span class="ll-only" hidden><a href="#" id="feedback-link">Send feedback</a> · </span><a href="https://thegrumpygamedev.itch.io/">itch.io</a> · <a href="https://playdeezgames.github.io/oeuvre-of-splorr/">more games</a>
 </footer>
 <script type="text/javascript" src="odin.js?v=__BUILD__"></script>
@@ -223,8 +223,6 @@
   };
   addEventListener("keydown", (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    const digit = /^(Digit|Numpad)([1-9])$/.exec(e.code);
-    if (digit) { e.preventDefault(); if (!e.repeat && ex() && ex().pick) ex().pick(+digit[2] - 1); return; }
     if (e.code === "KeyM") { e.preventDefault(); if (!e.repeat && ex() && ex().set_muted) ex().set_muted(flipMute()); return; }
     if (!(e.code in KEYS)) return;
     e.preventDefault();
