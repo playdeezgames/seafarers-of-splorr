@@ -2,7 +2,8 @@
 
 Page: https://thegrumpygamedev.itch.io/seafarers-of-splorr (the 2021 C/C++ game's page, restricted; the user chose on
 November 29, 2026 that it carries the Odin port, since the slug has the name and `tools/ship.sh` already targets it).
-Written November 29, 2026; **approved by the user the same day** ("Approve, commit and push"). Pasted in by hand;
+Written November 29, 2026; **approved by the user the same day** ("Approve, commit and push"). The tutorial, slow
+sail and chart lines were added December 3, 2026, **approved by the user** ("Approve the copy"). Pasted in by hand;
 nothing here is published by the repo. Ship only on the user's "ship", one a day through Coxswain.
 Cover: `assets/cover.png` (630 by 500, drawn by `tools/make_cover.py` from the game's tiles and font). Screenshots:
 `assets/screenshots/01-title.png` to `06-chart.png` (the 800 by 480 canvas).
@@ -21,9 +22,14 @@ Sail among forty islands: trade, deliver, fight pirates, dive on wrecks, and ret
 islands, buy low and sell high, and when your years at sea run out you retire, scored on everything you own at what it
 would sell for.
 
+- **A tutorial** sails your first short voyage with you, a step at a time: the market, food, a delivery, the sails, a
+  pirate sighting, careening and the chart. When it's done, the voyage is yours.
 - **Sail** by heading and speed, or set a course and let the pilot steer round the islands. The wind veers with the
   seasons, storms roll across the sea (and show on the map), the hull fouls and wants careening on a good beach, and
-  rats come aboard in port.
+  rats come aboard in port. Slower sail is safer in storms, fouls the hull less, sees further, and lets the crew trail
+  fishing lines.
+- **The chart** stays dark where you haven't sailed, and marks what each island you've docked at has: shipyard, tavern,
+  temple and the rest.
 - **Trade** twelve goods made from six commodities. Every market moves as you buy and sell and drifts back over time,
   so a price book of what you saw where is worth keeping. Rations take hold space, so food competes with cargo.
 - **Deliver** letters and parcels, and carry passengers once you fit a cabin, against a deadline.
@@ -43,7 +49,7 @@ would sell for.
 ### How to play
 
 Arrows or W and S move through the menu, Enter chooses, Esc goes back, M mutes. A
-gamepad works too, and you can click or tap the menu.
+gamepad works too, and you can click or tap the menu. New to it? Choose Tutorial on the title screen.
 
 **AI disclosure:** made with Claude Code. Claude wrote the code and the text, drew the ship and the cover from the game's
 tiles, and wrote the sound effects, at the author's direction. The tiles and the font are by people (credits below).

@@ -67,6 +67,65 @@ Outcome :: enum u8 {
 	Killed, // the captain fell in a fight
 }
 
+// What ended a voyage that was not retired (the finishing pass, December 3, 2026: the end screen said "LOST AT SEA"
+// for starving and falling alike). Set by end_voyage; not saved, since the save is cleared when the voyage ends.
+Loss_Cause :: enum u8 {
+	None,
+	Food,
+	Storm,
+	Pirates,
+	Monster,
+	Whale,
+	Merfolk,
+	Guardian, // a wreck's guardian
+	Diving, // drowned diving a wreck
+}
+
+LOSS_HEADLINES := [Outcome]string {
+	.None    = "",
+	.Retired = "RETIRED",
+	.Starved = "STARVED",
+	.Sank    = "SUNK",
+	.Killed  = "KILLED",
+}
+
+// The cause, from what was going on when the voyage ended.
+loss_cause :: proc(g: ^Game, o: Outcome) -> Loss_Cause {
+	#partial switch o {
+	case .Starved: return .Food
+	case .Sank, .Killed:
+		if g.foe.kind != .None {
+			if g.guardian > 0 {return .Guardian}
+			switch g.foe.kind {
+			case .Pirates: return .Pirates
+			case .Monster: return .Monster
+			case .Whale: return .Whale
+			case .Merfolk: return .Merfolk
+			case .None:
+			}
+		}
+		return o == .Killed ? .Diving : .Storm
+	}
+	return .None
+}
+
+// How the voyage ended, in a few words, for the end screen and the log.
+loss_reason :: proc(g: ^Game) -> string {
+	sank := g.outcome == .Sank
+	switch g.lost_to {
+	case .None: return ""
+	case .Food: return "The food ran out"
+	case .Storm: return "A storm sank your ship"
+	case .Pirates: return sank ? "Sunk by pirates" : "You fell fighting pirates"
+	case .Monster: return sank ? "Sunk by a sea monster" : "You fell to a sea monster"
+	case .Whale: return sank ? "Stove in by a whale" : "Killed by a whale"
+	case .Merfolk: return sank ? "Sunk by merfolk" : "You fell fighting merfolk"
+	case .Guardian: return sank ? "Sunk by a wreck's guardian" : "You fell to a wreck's guardian"
+	case .Diving: return "You drowned diving a wreck"
+	}
+	return ""
+}
+
 // The ship's speed after fouling, skill, the ship and the wind, in percent of full sail.
 effective_speed :: proc(g: ^Game) -> f32 {
 	foul := f32(g.foul[.Port] + g.foul[.Starboard]) / 10000
@@ -192,6 +251,7 @@ ship_worth :: proc(g: ^Game) -> int {
 
 end_voyage :: proc(g: ^Game, o: Outcome) {
 	g.outcome = o
+	g.lost_to = loss_cause(g, o)
 	g.screen = .Over
 	g.sub = .None
 	g.cursor = 0
@@ -209,15 +269,9 @@ end_voyage :: proc(g: ^Game, o: Outcome) {
 			g.bests[g.length], g.has_bests[g.length] = s, true
 			g.want_best = true
 		}
-	case .Starved:
+	case .Starved, .Sank, .Killed:
 		sound(g, .Lose)
-		logf(g, "You starved at sea.")
-	case .Sank:
-		sound(g, .Lose)
-		logf(g, "Your ship went down.")
-	case .Killed:
-		sound(g, .Lose)
-		logf(g, "You fell in the fight.")
+		logf(g, "%s.", loss_reason(g))
 	case .None:
 	}
 }

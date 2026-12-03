@@ -78,6 +78,7 @@ is_sea_good :: proc(good: Good) -> bool {return good >= .Whale_Oil}
 
 // Rolled once a turn under way, from g.rng. True when an encounter begins.
 maybe_encounter :: proc(g: ^Game) -> bool {
+	if g.tutorial > 0 {return tutorial_encounter(g)} // the tutorial's own pirates, and nothing else
 	if g.foe.kind != .None || rng_below(&g.rng, 100) >= ENCOUNTER_CHANCE {return false}
 	total := 0
 	for k in Foe_Kind {total += FOES[k].weight}

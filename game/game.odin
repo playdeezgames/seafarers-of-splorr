@@ -166,6 +166,8 @@ Cmd :: enum u8 {
 	Return_Relic, // arg: wreck, at a temple of its demigod
 	Sail_There, // sail the course set until you arrive (the quality-of-life pass, December 1, 2026)
 	Fight_Out, // fight rounds until the encounter ends, breaking off if the hull or the crew runs low
+	Tutorial, // start the tutorial (the finishing pass, December 3, 2026)
+	Tutorial_End, // its last card: arg 0 keeps the voyage, 1 goes back to the one you had
 }
 
 HEAD_FOR_PAGE :: MENU_MAX - 2 // islands a page when they do not all fit: leaves room for More and Back
@@ -215,6 +217,12 @@ Game :: struct {
 	health:     int,
 	foul:       [Side]int, // ten-thousandths, 0 ..= FOUL_MAX
 	outcome:    Outcome,
+	tutorial:   int, // the tutorial's step from 1, TUTORIAL_DONE on its last card, 0 when not in it (not saved)
+	tutorial_mark: int, // the turn the step began
+	tutorial_good: Good, // what the tutorial buys, where it takes it, and where it starts
+	tutorial_island: int,
+	tutorial_home: int,
+	lost_to:    Loss_Cause, // what ended a lost voyage (not saved)
 	best:       int, // best retirement score on this browser
 	has_best:   bool,
 	new_best:   bool,
@@ -391,16 +399,38 @@ addf :: proc(g: ^Game, m: ^Menu, cmd: Cmd, arg: int, format: string, args: ..any
 	add(g, m, label, cmd, arg)
 }
 
+// The menu for the screen, with the tutorial's lock shown: every choice but the step's (and Back to title) greyed, and
+// on its last card only the choice of which voyage to keep.
 menu :: proc(g: ^Game) -> (m: Menu) {
+	if g.tutorial == TUTORIAL_DONE {
+		had := tutorial_had_voyage()
+		add(g, &m, had ? "Keep sailing (replaces your saved voyage)" : "Keep sailing", .Tutorial_End, 0)
+		if had {add(g, &m, "Back to title (keep your old voyage)", .Tutorial_End, 1)}
+		return
+	}
+	m = menu_of(g)
+	if g.tutorial > 0 {
+		leave := false
+		for i in 0 ..< m.n {
+			if m.items[i].cmd == .To_Title {leave = true} else if !tutorial_wants(g, m.items[i]) {m.items[i].dim = true}
+		}
+		if !leave && m.n < MENU_MAX {add(g, &m, "Leave tutorial", .To_Title)} // a way out from every menu
+	}
+	return
+}
+
+menu_of :: proc(g: ^Game) -> (m: Menu) {
 	sound_label := g.muted ? "Sound: off" : "Sound: on"
 
 	switch g.screen {
 	case .Title:
 		if g.has_voyage {add(g, &m, "Continue voyage", .Continue)}
 		add(g, &m, "New voyage", .New_Voyage)
+		add(g, &m, "Tutorial", .Tutorial)
 		add(g, &m, sound_label, .Sound_Toggle)
 	case .Over:
 		add(g, &m, "New voyage", .New_Voyage)
+		add(g, &m, "Tutorial", .Tutorial)
 		if logbook_pages(g) > 1 {addf(g, &m, .Log_Page, 0, "Log: page %d of %d", g.log_page % logbook_pages(g) + 1, logbook_pages(g))}
 		add(g, &m, sound_label, .Sound_Toggle)
 	case .Start:
@@ -725,7 +755,8 @@ crew_menu :: proc(g: ^Game, m: ^Menu) {
 	case .Tavern:
 		for k in 0 ..< g.n_candidates {
 			c := g.candidates[k]
-			put(g, m, .Pick_Candidate, k, fmt.bprintf(g.menu_text[m.n][:], "%s, %s %d", member_name(c, nb[:]), PROFESSION_NAMES[c.profession], c.wage))
+			// The wage named (the finishing pass, December 3, 2026: "Warrior 3" read like a rank).
+			put(g, m, .Pick_Candidate, k, fmt.bprintf(g.menu_text[m.n][:], "%s, %s, wage %d", member_name(c, nb[:]), PROFESSION_NAMES[c.profession], c.wage))
 		}
 	case .Candidate:
 		if g.pick < g.n_candidates {put(g, m, .Hire, 0, fmt.bprintf(g.menu_text[m.n][:], "Hire (wage %d)", g.candidates[g.pick].wage))}
@@ -942,7 +973,15 @@ input :: proc(g: ^Game, a: Action) {
 	case .Confirm:
 		choose(g, g.cursor)
 	case .Back:
-		if g.sub != .None {
+		if g.tutorial > 0 {
+			// Locked to the step: Esc only when the step is Back.
+			if cmd, _, ok := tutorial_target(g); ok && cmd == .Back {
+				do_cmd(g, .Back, 0)
+				tutorial_advance(g)
+			} else {
+				sound(g, .Deny)
+			}
+		} else if g.sub != .None {
 			do_cmd(g, .Back, 0)
 		} else if g.screen == .Sea || g.screen == .Docked {
 			// Nowhere further back: Back to title is on the menu (the QA pass, December 2, 2026: one stray Esc left the
@@ -964,6 +1003,20 @@ choose :: proc(g: ^Game, i: int) {
 		return
 	}
 	g.cursor = i
+	if g.tutorial > 0 && g.tutorial < TUTORIAL_DONE {
+		// Locked to the step; Back to title leaves the tutorial.
+		item := m.items[i]
+		if item.cmd == .To_Title {
+			sound(g, .Select)
+			leave_tutorial(g)
+		} else if tutorial_wants(g, item) {
+			do_cmd(g, item.cmd, item.arg)
+			tutorial_advance(g)
+		} else {
+			sound(g, .Deny)
+		}
+		return
+	}
 	do_cmd(g, m.items[i].cmd, m.items[i].arg)
 }
 
@@ -1231,7 +1284,7 @@ do_cmd :: proc(g: ^Game, cmd: Cmd, arg: int) {
 			return
 		}
 		sound(g, .Coins)
-		logf(g, "Bought %s for %d.", GOODS[Good(arg)].name, price)
+		logf(g, "Bought %s for %d.", Good(arg) == .Pearls ? "a pearl" : "coral", price) // as the menu says it (December 3, 2026)
 		g.want_save = true
 	case .Mer_Sell:
 		if g.sub != .Encounter || g.foe.state != .Trading {return}
@@ -1251,7 +1304,17 @@ do_cmd :: proc(g: ^Game, cmd: Cmd, arg: int) {
 		g.cursor = 0
 	case .Sound_Toggle:
 		g.want_mute = true
+	case .Tutorial:
+		if g.screen != .Title && g.screen != .Over {return}
+		start_tutorial(g)
+	case .Tutorial_End:
+		if g.tutorial != TUTORIAL_DONE {return}
+		if arg == 1 {leave_tutorial(g)} else {keep_tutorial_voyage(g)}
 	case .To_Title:
+		if g.tutorial > 0 {
+			leave_tutorial(g)
+			return
+		}
 		g.screen = .Title
 		g.sub = .None
 		g.cursor = 0

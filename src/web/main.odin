@@ -141,7 +141,7 @@ step :: proc(dt: f64, c: runtime.Context) -> bool {
 		g.want_mute = false
 	}
 	if g.want_save {
-		if !qa {
+		if !qa && g.tutorial == 0 { // nothing saved while the tutorial runs (December 3, 2026)
 			if g.has_voyage {
 				buf: [game.SAVE_SIZE]u8
 				game.save_encode(g, &buf)
@@ -153,7 +153,7 @@ step :: proc(dt: f64, c: runtime.Context) -> bool {
 		g.want_save = false
 	}
 	if g.want_best {
-		if !qa {store_best(i32(g.length), i32(g.best))}
+		if !qa && g.tutorial == 0 {store_best(i32(g.length), i32(g.best))}
 		g.want_best = false
 	}
 	for i in 0 ..< g.n_sounds {play_sound(i32(g.sounds[i]))}
@@ -237,7 +237,26 @@ draw :: proc(g: ^game.Game) {
 		}
 	}
 	plain_view()
+	if g.tutorial > 0 {draw_tutorial_card(g)}
 	draw_panel(g)
+}
+
+// The tutorial's card along the foot of the view: the step and what to do (the finishing pass, December 3, 2026).
+draw_tutorial_card :: proc(g: ^game.Game) {
+	X, W :: 12, game.PANEL_X - 24
+	buf: [512]u8
+	text := game.tutorial_text(g, buf[:])
+	done := g.tutorial == game.TUTORIAL_DONE
+	h := 24 + wrapped_height(W - 16, text) + (done ? 4 : 18)
+	y := game.LOGICAL_H - (g.sub == .Chart ? 52 : 22) - h // above the chart's key
+	fill_rect(X + 3, y + 3, W, h, 0x000000, 0.5)
+	fill_rect(X, y, W, h, PANEL, 0.97)
+	fill_rect(X, y, W, 1, GOLD, 1)
+	tb: [48]u8
+	title := done ? "Tutorial: done" : fmt.bprintf(tb[:], "Tutorial, step %d of %d", g.tutorial, len(game.TUTORIAL_STEPS))
+	draw_text(X + 8, y + 16, title, GOLD, 1, false)
+	after := draw_text_wrapped(X + 8, y + 32, W - 16, text, WHITE)
+	if !done {draw_text(X + 8, after + 4, "Back to title or Leave tutorial ends it, keeping nothing.", DIM, 1, false)}
 }
 
 // Coastline tiles from the Bountiful Bits Natural sheet, by land_mask (1 north, 2 east, 4 south, 8 west). Islands are
@@ -988,51 +1007,126 @@ draw_roster :: proc(g: ^game.Game) {
 	for s in game.Skill {draw_text(X + SX + f32(SW * int(s)), y, fmt.bprintf(buf[:], "%d", best[s]), GOLD, 1, false)}
 }
 
+// The second and third header lines for the chart, the price book and the log, at sea or in port. False for other subs.
+book_header :: proc(g: ^game.Game, tx: f32) -> bool {
+	buf: [48]u8
+	#partial switch g.sub {
+	case .Logbook:
+		draw_text(tx, 28, "The captain's log", GOLD, 1, false)
+		draw_text(tx, 42, fmt.bprintf(buf[:], "%d entr%s", g.n_logbook, g.n_logbook == 1 ? "y" : "ies"), DIM, 1, false)
+	case .Book:
+		draw_text(tx, 28, "The price book", GOLD, 1, false)
+		draw_text(tx, 42, "Turns since seen", DIM, 1, false)
+	case .Chart:
+		n := 0
+		for i in 0 ..< g.n_islands {if g.islands[i].charted {n += 1}}
+		draw_text(tx, 28, "The chart", GOLD, 1, false)
+		draw_text(tx, 42, fmt.bprintf(buf[:], "%d of %d islands", n, g.n_islands), DIM, 1, false)
+	case:
+		return false
+	}
+	return true
+}
+
+// How tall draw_text_wrapped would make the text, wrapping the same way as the page (0 before the font loads).
+wrapped_height :: proc(w: f32, text: string) -> f32 {
+	lines := 0
+	line_start, last_space := 0, -1
+	i := 0
+	for i <= len(text) {
+		if i == len(text) || text[i] == ' ' {
+			if last_space >= 0 && text_width(text[line_start:i], 1) > w {
+				lines += 1
+				line_start = last_space + 1
+			}
+			last_space = i
+		}
+		i += 1
+	}
+	if line_start < len(text) {lines += 1}
+	return f32(lines * game.LINE)
+}
+
+// The card beside the start menus, sized to what it says (the finishing pass, December 3, 2026: no empty space).
+start_card :: proc(h: f32) {
+	X, Y, W :: 12, 20, 216
+	fill_rect(X + 3, Y + 3, W, h, 0x000000, 0.4)
+	fill_rect(X, Y, W, h, PANEL, 0.96)
+	fill_rect(X, Y, W, 1, EDGE, 1)
+}
+
+// What each skill does: the best aboard counts (the finishing pass, December 3, 2026: the old line still said fights
+// were to come).
+SKILL_USES := [game.Skill]string {
+	.Navigate = "speed",
+	.Pilot    = "fouling, fleeing, storms",
+	.Repair   = "careening, patching",
+	.Spot     = "land, trouble, aimed shots",
+	.Track    = "fishing, whales",
+	.Bargain  = "prices, parley, maps",
+	.Gaming   = "the alley",
+	.Melee    = "fights",
+}
+
 // Choosing a captain: the profession under the cursor, or the custom captain's points.
 draw_start :: proc(g: ^game.Game) {
-	X, Y, W, H :: 12, 20, 216, 204
-	fill_rect(X + 3, Y + 3, W, H, 0x000000, 0.4)
-	fill_rect(X, Y, W, H, PANEL, 0.96)
-	fill_rect(X, Y, W, 1, EDGE, 1)
+	X, Y, W :: 12, 20, 216
+	SKILLS_H :: 8 * 14
 	buf: [48]u8
 	if g.sub == .Custom {
 		skills := game.BASE_SKILL
 		for s in game.Skill {skills[s] += g.spent[s]}
+		start_card(54 + SKILLS_H + 14)
 		draw_text(X + 8, Y + 16, "A captain of your own", GOLD, 1, false)
 		draw_text(X + 8, Y + 30, fmt.bprintf(buf[:], "%d points left, %d a pick", game.points_left(g), game.SKILL_STEP), DIM, 1, false)
 		draw_skills(skills, X + 8, Y + 54)
-		draw_text(X + 8, Y + 186, "You sail alone; hire crew in port.", DIM, 1, false)
+		draw_text(X + 8, Y + 54 + SKILLS_H + 4, "You sail alone; hire crew in port.", DIM, 1, false)
 		return
 	}
 	m := game.menu(g)
 	if g.cursor >= m.n {return}
 	item := m.items[g.cursor]
+	// A title and a wrapped paragraph under it.
+	note :: proc(title, text: string) {
+		X, Y, W :: 12, 20, 216
+		start_card(34 + wrapped_height(W - 16, text) - 4)
+		draw_text(X + 8, Y + 16, title, GOLD, 1, false)
+		draw_text_wrapped(X + 8, Y + 34, W - 16, text, WHITE)
+	}
 	if item.cmd == .Begin && item.arg >= 0 && item.arg < int(game.Profession.Custom) {
 		p := game.Profession(item.arg)
 		BLURB := [4]string{"Finds food and spots land.", "Fast and clean under sail.", "Sharp at trade and cards.", "Ready for a fight."}
+		start_card(54 + SKILLS_H + 14)
 		draw_text(X + 8, Y + 16, game.PROFESSION_NAMES[p], GOLD, 1, false)
 		draw_text(X + 8, Y + 30, BLURB[item.arg], DIM, 1, false)
 		draw_skills(game.profession_skills(p), X + 8, Y + 54)
-		draw_text(X + 8, Y + 186, "You sail alone; hire crew in port.", DIM, 1, false)
+		draw_text(X + 8, Y + 54 + SKILLS_H + 4, "You sail alone; hire crew in port.", DIM, 1, false)
 	} else if item.cmd == .Begin {
-		draw_text(X + 8, Y + 16, "Quick start", GOLD, 1, false)
-		draw_text_wrapped(X + 8, Y + 34, W - 16, "A captain of a profession chosen for you, sailing alone. Hire crew in any port with a tavern; pay them when you dock.", WHITE)
+		note("Quick start", "A captain of a profession chosen for you, sailing alone. Hire crew in any port with a tavern; pay them when you dock.")
 	} else if item.cmd == .Length {
 		// The length step (the user, December 2, 2026): the highlighted length and its own best.
 		l := game.Voyage_Length(item.arg)
+		TEXT :: "You retire when the turns run out, scored on what you are worth. Each length keeps its own best."
+		h := 52 + wrapped_height(W - 16, TEXT) - 4
+		if g.has_bests[l] {h += 18}
+		start_card(h)
 		draw_text(X + 8, Y + 16, fmt.bprintf(buf[:], "A %s voyage", game.LENGTH_NAMES[l]), GOLD, 1, false)
 		draw_text(X + 8, Y + 30, fmt.bprintf(buf[:], "%s turns", game.LENGTH_TURN_WORDS[l]), DIM, 1, false)
-		draw_text_wrapped(X + 8, Y + 52, W - 16, "You retire when the turns run out, scored on what you are worth. Each length keeps its own best.", WHITE)
-		if g.has_bests[l] {draw_text(X + 8, Y + 186, fmt.bprintf(buf[:], "Best %s voyage: %d", game.LENGTH_NAMES[l], g.bests[l]), DIM, 1, false)}
+		y := draw_text_wrapped(X + 8, Y + 52, W - 16, TEXT, WHITE)
+		if g.has_bests[l] {draw_text(X + 8, y + 4, fmt.bprintf(buf[:], "Best %s voyage: %d", game.LENGTH_NAMES[l], g.bests[l]), DIM, 1, false)}
 	} else if item.cmd == .To_Title {
-		draw_text(X + 8, Y + 16, "How long a voyage", GOLD, 1, false)
-		draw_text_wrapped(X + 8, Y + 34, W - 16, "Choose a length, then a captain. Back to the title from here.", WHITE)
+		note("How long a voyage", "Choose a length, then a captain. Back to the title from here.")
 	} else if item.cmd == .Open {
-		draw_text(X + 8, Y + 16, "Custom", GOLD, 1, false)
-		draw_text_wrapped(X + 8, Y + 34, W - 16, "Spend 120 points across the eight skills yourself.", WHITE)
+		note("Custom", "Spend 120 points across the eight skills yourself.")
 	} else {
+		start_card(34 + SKILLS_H - 4)
 		draw_text(X + 8, Y + 16, "The best skill aboard counts", GOLD, 1, false)
-		draw_text_wrapped(X + 8, Y + 34, W - 16, "Navigate: speed. Pilot: less fouling. Repair: careening. Spot: sighting. Track: fishing. Bargain: prices. Gaming: the alley. Melee: fights (to come).", WHITE)
+		y := Y + f32(34)
+		for s in game.Skill {
+			draw_text(X + 8, y, game.SKILL_NAMES[s], WHITE, 1, false)
+			draw_text(X + 72, y, SKILL_USES[s], DIM, 1, false)
+			y += 14
+		}
 	}
 }
 
@@ -1119,9 +1213,14 @@ draw_panel :: proc(g: ^game.Game) {
 				draw_text(tx, 42, fmt.bprintf(buf[:], "Best %d", g.best), DIM, 1, false)
 			}
 		} else {
-			draw_text(tx, 14, g.outcome == .Sank ? "SUNK" : "LOST AT SEA", RED, 1, false)
-			draw_text(tx, 28, fmt.bprintf(buf[:], "On turn %d", g.turn), WHITE, 1, false)
-			if g.has_best {draw_text(tx, 42, fmt.bprintf(buf[:], "Best %d", g.best), DIM, 1, false)}
+			// A headline and how it happened (the finishing pass, December 3, 2026).
+			draw_text(tx, 14, game.LOSS_HEADLINES[g.outcome], RED, 1, false)
+			draw_text(tx, 28, game.loss_reason(g), WHITE, 1, false)
+			if g.has_best {
+				draw_text(tx, 42, fmt.bprintf(buf[:], "On turn %d; best %d", g.turn, g.best), DIM, 1, false)
+			} else {
+				draw_text(tx, 42, fmt.bprintf(buf[:], "On turn %d", g.turn), DIM, 1, false)
+			}
 		}
 	case .Docked:
 		if crew_panel(g, tx) {break}
@@ -1167,11 +1266,13 @@ draw_panel :: proc(g: ^game.Game) {
 		}
 		if g.sub == .Deliveries || g.sub == .Offer || g.sub == .Carried || g.sub == .Carried_Detail || g.sub == .Vendor || g.sub == .Alley || g.sub == .Business || g.sub == .Temple {break}
 		if g.sub == .Fare || g.sub == .Passengers || g.sub == .Passenger || g.sub == .Ship || g.sub == .Ships || g.sub == .Fittings || g.sub == .Cargo {break}
-		if g.sub == .Market || g.sub == .Trade {
+		if g.sub == .Market || g.sub == .Trade || g.sub == .Sea_Goods {
 			draw_text(tx, 14, fmt.bprintf(buf[:], "Money %d", g.money), GOLD, 1, false)
 			draw_text(tx, 28, fmt.bprintf(buf[:], "Hold %d of %d tons", game.hold_used(g), game.hold_tons(g)), WHITE, 1, false)
 			if g.sub == .Market {
 				draw_text(tx, 42, "Price: buy / sell", DIM, 1, false)
+			} else if g.sub == .Sea_Goods {
+				draw_text(tx, 42, "Sea goods: price (aboard)", DIM, 1, false)
 			} else if g.trade_good == game.RATIONS {
 				draw_text(tx, 42, fmt.bprintf(buf[:], "Rations: %d", g.rations), WHITE, 1, false)
 			} else {
@@ -1181,6 +1282,7 @@ draw_panel :: proc(g: ^game.Game) {
 			break
 		}
 		draw_text(tx, 14, fmt.bprintf(buf[:], "Turn %d of %d", g.turn, game.turn_limit(g)), WHITE, 1, false)
+		if book_header(g, tx) {break} // the chart, price book and log say what they are in port too (December 3, 2026)
 		if g.docked != game.NO_ISLAND {
 			i := g.docked
 			draw_text(tx, 28, fmt.bprintf(buf[:], "Docked at %s", game.island_name(g, i)), GOLD, 1, false)
@@ -1206,17 +1308,7 @@ draw_panel :: proc(g: ^game.Game) {
 		if g.sub == .Cargo {
 			draw_text(tx, 28, "The cargo", GOLD, 1, false)
 			draw_text(tx, 42, fmt.bprintf(buf[:], "Money %d", g.money), DIM, 1, false)
-		} else if g.sub == .Logbook {
-			draw_text(tx, 28, "The captain's log", GOLD, 1, false)
-			draw_text(tx, 42, fmt.bprintf(buf[:], "%d entr%s", g.n_logbook, g.n_logbook == 1 ? "y" : "ies"), DIM, 1, false)
-		} else if g.sub == .Book {
-			draw_text(tx, 28, "The price book", GOLD, 1, false)
-			draw_text(tx, 42, "Turns since seen", DIM, 1, false)
-		} else if g.sub == .Chart {
-			n := 0
-			for i in 0 ..< g.n_islands {if g.islands[i].charted {n += 1}}
-			draw_text(tx, 28, "The chart", GOLD, 1, false)
-			draw_text(tx, 42, fmt.bprintf(buf[:], "%d of %d islands", n, g.n_islands), DIM, 1, false)
+		} else if book_header(g, tx) {
 		} else {
 			if g.wreck_course >= 0 {
 				d := int(math.round(game.wreck_distance(g, g.wreck_course)))
@@ -1240,7 +1332,12 @@ draw_panel :: proc(g: ^game.Game) {
 		on := i == g.cursor
 		if on {fill_rect(x0 + 3, y - 11, game.LOGICAL_W - x0 - 6, game.LINE, HILITE, 1)}
 		// No numbers: the number keys are gone (the QA pass, December 2, 2026: they moved as items came and went).
-		draw_text(tx + 4, y, m.items[i].label, m.items[i].dim ? FAINT : (on ? GOLD : WHITE), 1, false)
+		// The tutorial marks the step's choice with a gold arrow (December 3, 2026).
+		wanted := game.tutorial_wants(g, m.items[i])
+		if wanted {
+			for k in 0 ..< 4 {fill_rect(x0 + 4 + f32(k), y - 8 + f32(k), 1, f32(7 - 2 * k), GOLD, 1)}
+		}
+		draw_text(tx + 4, y, m.items[i].label, m.items[i].dim ? FAINT : (on || wanted ? GOLD : WHITE), 1, false)
 		if m.items[i].marks != {} {draw_marks(m.items[i].marks, tx + 4 + text_width(m.items[i].label, 1) + 6, y - 7)}
 	}
 

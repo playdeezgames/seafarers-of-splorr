@@ -271,9 +271,9 @@ menus_and_head_for_list :: proc(t: ^testing.T) {
 	g := new(Game)
 	defer free(g)
 	title(g, 3)
-	testing.expect_value(t, menu(g).n, 2) // no voyage yet: New voyage, Sound
+	testing.expect_value(t, menu(g).n, 3) // no voyage yet: New voyage, Tutorial, Sound
 	input(g, .Up)
-	testing.expect_value(t, g.cursor, 1)
+	testing.expect_value(t, g.cursor, 2)
 	click(g, PANEL_X + 5, MENU_Y) // first line
 	testing.expect_value(t, g.screen, Screen.Start) // choose a captain first
 	choose(g, 1) // a normal voyage (the length step)
@@ -473,6 +473,7 @@ starving_ends_the_voyage_as_a_loss :: proc(t: ^testing.T) {
 	testing.expect_value(t, g.turn, turn + 3) // stops on the turn it ends
 	testing.expect_value(t, g.screen, Screen.Over)
 	testing.expect_value(t, g.outcome, Outcome.Starved)
+	testing.expect_value(t, g.lost_to, Loss_Cause.Food)
 	testing.expect(t, !g.has_voyage)
 	testing.expect(t, !g.new_best)
 	testing.expect_value(t, g.best, 500)
@@ -2226,6 +2227,8 @@ a_monster_strikes_the_hull :: proc(t: ^testing.T) {
 	}
 	testing.expect_value(t, g.screen, Screen.Over)
 	testing.expect_value(t, g.outcome, Outcome.Sank)
+	testing.expect_value(t, g.lost_to, Loss_Cause.Monster)
+	testing.expect_value(t, loss_reason(g), "Sunk by a sea monster")
 }
 
 @(test)
@@ -2240,6 +2243,8 @@ the_captain_can_fall :: proc(t: ^testing.T) {
 		do_cmd(g, .Fight, 0)
 	}
 	testing.expect_value(t, g.outcome, Outcome.Killed)
+	testing.expect_value(t, g.lost_to, Loss_Cause.Pirates)
+	testing.expect_value(t, loss_reason(g), "You fell fighting pirates")
 }
 
 @(test)
@@ -2524,6 +2529,7 @@ a_storm_batters_the_hull :: proc(t: ^testing.T) {
 	g.storms[0] = {x = g.ship.x, y = g.ship.y, radius = 4, turns = 100, seen = true}
 	do_cmd(g, .Sail, 10)
 	testing.expect_value(t, g.outcome, Outcome.Sank)
+	testing.expect_value(t, g.lost_to, Loss_Cause.Storm)
 }
 
 @(test)
@@ -4343,4 +4349,164 @@ slower_sail_has_its_uses :: proc(t: ^testing.T) {
 	found := g.rations == 100 - 25 // nothing caught, nothing said
 	for k in 0 ..< LOG_LINES {if strings.has_prefix(log_line(g, k), "Lines brought in ") {found = true}}
 	testing.expect(t, found)
+}
+
+// The end screen's headline and reason (the finishing pass, December 3, 2026): each way to lose says what happened,
+// and drowning on a dive no longer reads as a fall in a fight.
+@(test)
+loss_causes_and_reasons :: proc(t: ^testing.T) {
+	Case :: struct {
+		o:        Outcome,
+		foe:      Foe_Kind,
+		guardian: int,
+		cause:    Loss_Cause,
+		reason:   string,
+	}
+	cases := [?]Case {
+		{.Starved, .None, 0, .Food, "The food ran out"},
+		{.Sank, .None, 0, .Storm, "A storm sank your ship"},
+		{.Killed, .None, 0, .Diving, "You drowned diving a wreck"},
+		{.Killed, .Merfolk, 0, .Merfolk, "You fell fighting merfolk"},
+		{.Sank, .Whale, 0, .Whale, "Stove in by a whale"},
+		{.Sank, .Monster, 2, .Guardian, "Sunk by a wreck's guardian"},
+	}
+	for c in cases {
+		g := new(Game)
+		defer free(g)
+		title(g, 5)
+		voyage(g)
+		g.foe.kind = c.foe
+		g.guardian = c.guardian
+		end_voyage(g, c.o)
+		testing.expect_value(t, g.lost_to, c.cause)
+		testing.expect_value(t, loss_reason(g), c.reason)
+		testing.expect_value(t, LOSS_HEADLINES[g.outcome] != "", true)
+		want: [64]u8
+		testing.expect_value(t, log_line(g, LOG_LINES - 1), fmt.bprintf(want[:], "%s.", c.reason))
+	}
+}
+
+// Plays the tutorial from where it is by pressing Enter, as a player following the cards would: the cursor must already
+// be on each step's marked item. Returns the step it stuck on (0 when it reached the last card or left).
+tutorial_play :: proc(g: ^Game, steps := 1000) -> int {
+	for _ in 0 ..< steps {
+		if g.tutorial == TUTORIAL_DONE || g.tutorial == 0 {return 0}
+		m := menu(g)
+		if g.cursor >= m.n || !tutorial_wants(g, m.items[g.cursor]) {return g.tutorial}
+		input(g, .Confirm)
+	}
+	return g.tutorial
+}
+
+// The tutorial (the finishing pass, December 3, 2026): followed step by step from the title, it plays through on its
+// world, teaching what it says it does, and the voyage becomes yours.
+@(test)
+tutorial_plays_through :: proc(t: ^testing.T) {
+	g := new(Game)
+	defer free(g)
+	title(g, 5)
+	do_cmd(g, .Tutorial, 0)
+	testing.expect_value(t, g.screen, Screen.Start)
+	testing.expect_value(t, tutorial_play(g), 0)
+	testing.expect_value(t, g.tutorial, TUTORIAL_DONE)
+	testing.expect_value(t, g.seed, TUTORIAL_SEED)
+	testing.expect_value(t, g.length, Voyage_Length.Short)
+	testing.expect(t, g.tutorial_island != g.tutorial_home) // the world still has a lesson's trip (tutorial_pick)
+	testing.expect_value(t, g.docked, g.tutorial_island)
+	testing.expect_value(t, g.deliveries_made, 1)
+	testing.expect_value(t, g.cargo[g.tutorial_good], 0) // sold
+	testing.expect(t, g.money > START_MONEY) // a profit, and the delivery's pay
+	testing.expect_value(t, g.ship.speed, 50) // half sail, lines out
+	fled, careened := false, false
+	for k in 0 ..< LOG_LINES {
+		if log_line(g, k) == "You get away." {fled = true}
+		if strings.has_prefix(log_line(g, k), "Port side scraped") {careened = true}
+	}
+	testing.expect(t, fled)
+	testing.expect(t, careened)
+	// No voyage before: one choice, and it is yours.
+	m := menu(g)
+	testing.expect_value(t, m.n, 1)
+	choose(g, 0)
+	testing.expect_value(t, g.tutorial, 0)
+	testing.expect(t, g.has_voyage)
+	testing.expect(t, g.want_save)
+	testing.expect_value(t, g.screen, Screen.Docked)
+	testing.expect(t, menu(g).n > 3) // the port's own menu again
+}
+
+@(test)
+tutorial_is_locked :: proc(t: ^testing.T) {
+	g := new(Game)
+	defer free(g)
+	title(g, 5)
+	do_cmd(g, .Tutorial, 0)
+	// Normal is not the step's choice: refused, and greyed.
+	m := menu(g)
+	testing.expect_value(t, m.items[1].cmd, Cmd.Length)
+	testing.expect(t, m.items[1].dim)
+	testing.expect(t, !m.items[0].dim) // Short
+	choose(g, 1)
+	testing.expect_value(t, g.screen, Screen.Start)
+	testing.expect_value(t, g.sub, Sub.None)
+	testing.expect_value(t, g.tutorial, 1)
+	// Esc is refused unless the step is Back.
+	choose(g, 0) // Short
+	input(g, .Back)
+	testing.expect_value(t, g.sub, Sub.Captain)
+	testing.expect_value(t, g.tutorial, 2)
+	for {
+		cmd, _, ok := tutorial_target(g)
+		if !ok || cmd == .Back {break}
+		testing.expect_value(t, tutorial_play(g, 1), g.tutorial) // one step at a time
+	}
+	step := g.tutorial
+	input(g, .Back)
+	testing.expect_value(t, g.tutorial, step + 1)
+	testing.expect_value(t, g.sub, Sub.None)
+}
+
+// Leaving the tutorial puts back the voyage you had, exactly; nothing of it is kept.
+@(test)
+tutorial_leaves_your_voyage_alone :: proc(t: ^testing.T) {
+	g := new(Game)
+	defer free(g)
+	title(g, 3)
+	voyage(g)
+	do_cmd(g, .Undock, 0)
+	do_cmd(g, .Sail, 3)
+	before, after: [SAVE_SIZE]u8
+	save_encode(g, &before)
+	do_cmd(g, .To_Title, 0)
+	do_cmd(g, .Tutorial, 0)
+	tutorial_play(g, 8)
+	testing.expect(t, g.tutorial > 1)
+	m := menu(g)
+	left := false
+	for i in 0 ..< m.n {
+		if m.items[i].cmd == .To_Title {
+			testing.expect(t, !m.items[i].dim) // always there to leave by
+			choose(g, i)
+			left = true
+			break
+		}
+	}
+	testing.expect(t, left)
+	testing.expect_value(t, g.tutorial, 0)
+	testing.expect_value(t, g.screen, Screen.Title)
+	save_encode(g, &after)
+	testing.expect(t, before == after)
+	// To the end: the last card asks which voyage to keep.
+	do_cmd(g, .Tutorial, 0)
+	testing.expect_value(t, tutorial_play(g), 0)
+	testing.expect_value(t, menu(g).n, 2)
+	choose(g, 1) // back to the title, keeping the old voyage
+	save_encode(g, &after)
+	testing.expect(t, before == after)
+	do_cmd(g, .Tutorial, 0)
+	tutorial_play(g)
+	choose(g, 0) // keep sailing: this one replaces it
+	testing.expect_value(t, g.tutorial, 0)
+	testing.expect_value(t, g.seed, TUTORIAL_SEED)
+	testing.expect(t, g.want_save)
 }
