@@ -108,7 +108,7 @@ begin_encounter :: proc(g: ^Game, kind: Foe_Kind) {
 	hp := info.hp_min + rng_below(&g.rng, info.hp_spread)
 	g.foe = {
 		kind     = kind,
-		state    = roll(g, .Spot) ? .Distant : .Close,
+		state    = roll_plus(g, .Spot, spot_bonus(g)) ? .Distant : .Close,
 		hp       = hp,
 		hp_max   = hp,
 		strength = fighting_strength(g),

@@ -276,7 +276,9 @@ menus_and_head_for_list :: proc(t: ^testing.T) {
 	testing.expect_value(t, g.cursor, 1)
 	click(g, PANEL_X + 5, MENU_Y) // first line
 	testing.expect_value(t, g.screen, Screen.Start) // choose a captain first
-	choose(g, 3) // Sailor (after the length and Quick start)
+	choose(g, 1) // a normal voyage (the length step)
+	testing.expect_value(t, g.sub, Sub.Captain)
+	choose(g, 2) // Sailor (after Quick start and Hunter)
 	testing.expect_value(t, g.screen, Screen.Docked)
 	testing.expect_value(t, g.crew[0].profession, Profession.Sailor)
 	testing.expect_value(t, g.n_crew, 1 + START_CREW) // the captain alone
@@ -477,7 +479,8 @@ starving_ends_the_voyage_as_a_loss :: proc(t: ^testing.T) {
 	testing.expect_value(t, menu(g).items[0].cmd, Cmd.New_Voyage)
 	choose(g, 0)
 	testing.expect_value(t, g.screen, Screen.Start)
-	choose(g, 1) // quick start (after the voyage length)
+	choose(g, g.cursor) // the length step: the last length chosen
+	choose(g, 0) // quick start
 	testing.expect_value(t, g.screen, Screen.Docked) // a fresh voyage, fed and healthy
 	testing.expect_value(t, g.health, STAT_MAX)
 	testing.expect_value(t, g.best, 500)
@@ -1397,7 +1400,7 @@ choosing_a_captain :: proc(t: ^testing.T) {
 	do_cmd(g, .To_Title, 0)
 	do_cmd(g, .New_Voyage, 0)
 	testing.expect_value(t, g.screen, Screen.Start)
-	testing.expect_value(t, menu(g).n, 8) // Length, Quick start, four professions, Custom, Back
+	testing.expect_value(t, menu(g).n, 5) // the four lengths and Back (the captain is the next step)
 	input(g, .Back) // backing out keeps the voyage
 	testing.expect_value(t, g.screen, Screen.Title)
 	testing.expect(t, g.has_voyage)
@@ -1406,6 +1409,7 @@ choosing_a_captain :: proc(t: ^testing.T) {
 	for p in Profession.Hunter ..= Profession.Warrior {
 		title(g, 7)
 		do_cmd(g, .New_Voyage, 0)
+		do_cmd(g, .Length, int(g.length)) // the length step, then the captain
 		do_cmd(g, .Begin, int(p))
 		testing.expect_value(t, g.screen, Screen.Docked)
 		testing.expect_value(t, g.crew[0].profession, p)
@@ -1423,7 +1427,9 @@ choosing_a_captain :: proc(t: ^testing.T) {
 	title(g, 9)
 	title(h, 9)
 	do_cmd(g, .New_Voyage, 0)
+	do_cmd(g, .Length, int(g.length)) // the length step, then the captain
 	do_cmd(h, .New_Voyage, 0)
+	do_cmd(h, .Length, int(h.length)) // the length step, then the captain
 	do_cmd(g, .Begin, QUICK)
 	do_cmd(h, .Begin, QUICK)
 	testing.expect(t, g.crew == h.crew)
@@ -1436,6 +1442,7 @@ a_custom_captain_spends_points :: proc(t: ^testing.T) {
 	defer free(g)
 	title(g, 7)
 	do_cmd(g, .New_Voyage, 0)
+	do_cmd(g, .Length, int(g.length)) // the length step, then the captain
 	do_cmd(g, .Open, int(Sub.Custom))
 	testing.expect_value(t, menu(g).n, len(Skill) + 1)
 	for _ in 0 ..< 20 {do_cmd(g, .Spend, int(Skill.Track))} // capped
@@ -1862,6 +1869,7 @@ a_second_voyage_starts_at_turn_zero :: proc(t: ^testing.T) {
 	g.turn = 300
 	do_cmd(g, .To_Title, 0)
 	do_cmd(g, .New_Voyage, 0)
+	do_cmd(g, .Length, int(g.length)) // the length step, then the captain
 	do_cmd(g, .Begin, QUICK)
 	testing.expect_value(t, g.turn, 0)
 	testing.expect_value(t, g.seen[0].turn, 0)
@@ -3466,14 +3474,33 @@ voyage_lengths :: proc(t: ^testing.T) {
 	g.bests[.Short], g.has_bests[.Short] = 777, true
 	do_cmd(g, .New_Voyage, 0)
 	testing.expect_value(t, g.length, Voyage_Length.Normal)
-	testing.expect_value(t, menu(g).items[0].cmd, Cmd.Length)
-	do_cmd(g, .Length, 0)
-	testing.expect_value(t, g.length, Voyage_Length.Long)
-	do_cmd(g, .Length, 0)
+	// The length is a step of its own (the user, December 2, 2026), the cursor on the last one chosen.
+	m := menu(g)
+	testing.expect_value(t, m.n, 5)
+	for k in 0 ..< 4 {testing.expect_value(t, m.items[k].arg, int(LENGTH_ORDER[k]))}
+	testing.expect_value(t, m.items[0].label, "Short, 1,000 turns")
+	testing.expect_value(t, m.items[g.cursor].arg, int(Voyage_Length.Normal))
+	do_cmd(g, .Begin, QUICK) // not from the length step
+	testing.expect_value(t, g.screen, Screen.Start)
+	do_cmd(g, .Length, int(Voyage_Length.Marathon))
 	testing.expect_value(t, g.length, Voyage_Length.Marathon)
-	do_cmd(g, .Length, 0)
-	testing.expect_value(t, g.length, Voyage_Length.Short)
+	testing.expect_value(t, g.sub, Sub.Captain)
+	do_cmd(g, .Length, int(Voyage_Length.Short)) // not from the captain step
+	testing.expect_value(t, g.length, Voyage_Length.Marathon)
+	input(g, .Back) // back to the lengths, on the one chosen
+	testing.expect_value(t, g.sub, Sub.None)
+	testing.expect_value(t, menu(g).items[g.cursor].arg, int(Voyage_Length.Marathon))
+	do_cmd(g, .Length, int(Voyage_Length.Short))
 	testing.expect_value(t, g.best, 777) // the short voyage's best
+	do_cmd(g, .Open, int(Sub.Custom))
+	testing.expect_value(t, g.sub, Sub.Custom)
+	input(g, .Back) // Custom goes back to the captains
+	testing.expect_value(t, g.sub, Sub.Captain)
+	input(g, .Back)
+	input(g, .Back) // and the lengths to the title
+	testing.expect_value(t, g.screen, Screen.Title)
+	do_cmd(g, .New_Voyage, 0)
+	testing.expect_value(t, menu(g).items[g.cursor].arg, int(Voyage_Length.Short)) // remembered
 	begin_voyage(g, .Custom, BASE_SKILL, 0)
 	g.weather_off = true
 	testing.expect_value(t, turn_limit(g), 1000)
@@ -4231,4 +4258,89 @@ late_deliveries_say_so :: proc(t: ^testing.T) {
 	testing.expect_value(t, done, 2)
 	testing.expect_value(t, paid, 50 + 60)
 	testing.expect_value(t, late, 1)
+}
+
+// The user's manual QA pass (December 2, 2026).
+@(test)
+the_explored_sea :: proc(t: ^testing.T) {
+	g := new(Game)
+	defer free(g)
+	title(g, 11)
+	voyage(g)
+	sx, sy := int(g.ship.x), int(g.ship.y)
+	testing.expect(t, explored_at(g, sx, sy)) // the start, in view
+	fx, fy := sx < 60 ? WORLD_SIZE - 2 : 1, sy < 60 ? WORLD_SIZE - 2 : 1
+	testing.expect(t, !explored_at(g, fx, fy)) // far away
+	testing.expect(t, !explored_at(g, -1, 0))
+	// Sailing explores along the way.
+	do_cmd(g, .Undock, 0)
+	g.weather_off = true
+	g.ship.x, g.ship.y, g.ship.heading = 60.5, 60.5, 90
+	g.land = {}
+	do_cmd(g, .Sail, 10)
+	testing.expect(t, explored_at(g, int(g.ship.x), int(g.ship.y)))
+	// It survives a save.
+	buf: [SAVE_SIZE]u8
+	save_encode(g, &buf)
+	h := new(Game)
+	defer free(h)
+	title(h, 3)
+	testing.expect_value(t, save_decode(h, buf[:]), Load_Error.None)
+	testing.expect(t, h.explored == g.explored)
+	// A version 17 save: the ship's view and the islands docked at.
+	buf[3] = 17
+	testing.expect_value(t, save_decode(h, buf[:SAVE_V17_SIZE]), Load_Error.None)
+	testing.expect(t, explored_at(h, int(h.ship.x), int(h.ship.y)))
+	testing.expect(t, explored_at(h, h.islands[0].x, h.islands[0].y)) // the home port
+	testing.expect(t, !explored_at(h, fx, fy))
+}
+
+@(test)
+slower_sail_has_its_uses :: proc(t: ^testing.T) {
+	g := new(Game)
+	defer free(g)
+	open_sea(g)
+	testing.expect_value(t, sail_slack(g), 0)
+	full := view_distance(g)
+	g.ship.speed = 25
+	testing.expect_value(t, sail_slack(g), 1)
+	testing.expect(t, near(view_distance(g), full + LOOKOUT_TILES))
+	testing.expect_value(t, spot_bonus(g), LOOKOUT_SPOT)
+	g.ship.speed = 50
+	testing.expect_value(t, spot_bonus(g), 27)
+	// Storms: a quarter of the battering at quarter sail, all of it at full.
+	g.ship.speed = 100
+	testing.expect_value(t, storm_eased(g, 12), 12)
+	g.ship.speed = 25
+	testing.expect_value(t, storm_eased(g, 12), 3)
+	testing.expect_value(t, storm_eased(g, 1), 1)
+	// Docked, none of it.
+	g.screen = .Docked
+	testing.expect_value(t, sail_slack(g), 0)
+	g.screen = .Sea
+	// Fouling in proportion to the sail.
+	g.weather_off = true
+	g.ship.speed = 50
+	before := g.foul[.Port]
+	do_cmd(g, .Sail, 1)
+	testing.expect_value(t, g.foul[.Port] - before, (foul_per_turn(g) * 50 + 50) / 100)
+	// Lines out at half sail or less, not at full or at all stop.
+	testing.expect(t, lines_out(g))
+	g.ship.speed = 100
+	testing.expect(t, !lines_out(g))
+	testing.expect_value(t, trail_lines(g), 0)
+	g.ship.speed = 0
+	testing.expect(t, !lines_out(g))
+	g.ship.speed = 25
+	g.rations = 100
+	caught := 0
+	for _ in 0 ..< 40 {caught += trail_lines(g)}
+	testing.expect(t, caught > 0)
+	testing.expect_value(t, g.rations, 100 + caught)
+	// And a Sail command says what the lines brought in.
+	g.rations = 100
+	do_cmd(g, .Sail, 25)
+	found := g.rations == 100 - 25 // nothing caught, nothing said
+	for k in 0 ..< LOG_LINES {if strings.has_prefix(log_line(g, k), "Lines brought in ") {found = true}}
+	testing.expect(t, found)
 }

@@ -243,11 +243,17 @@ storm_hit :: proc(g: ^Game) -> int {
 	dmg := STORM_DAMAGE_LO + rng_below(&g.weather, STORM_DAMAGE_HI - STORM_DAMAGE_LO + 1)
 	if g.wind_force == .Strong {dmg += 2}
 	if roll(g, .Pilot) {dmg = (dmg + 1) / 2}
+	dmg = storm_eased(g, dmg)
 	rad := f32(g.wind_dir + 180) * math.PI / 180
 	nx, ny := g.ship.x + math.sin(rad) * STORM_PUSH, g.ship.y - math.cos(rad) * STORM_PUSH
 	if in_world(nx) && in_world(ny) && !is_land(g, int(nx), int(ny)) {g.ship.x, g.ship.y = nx, ny}
 	damage_hull(g, dmg)
 	return dmg
+}
+
+// A storm's battering after shortened sail: quarter sail takes about a quarter (the user, December 2, 2026).
+storm_eased :: proc(g: ^Game, dmg: int) -> int {
+	return max(1, int(math.ceil(f32(dmg) * (1 - STORM_EASE * sail_slack(g)))))
 }
 
 // Rats aboard breed, eat rations and spoil cargo, a turn's worth.

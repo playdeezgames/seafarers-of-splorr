@@ -66,6 +66,7 @@ Sub :: enum u8 {
 	Business, // the docked island's business: buy, collect, sell (Phase 10)
 	Temple, // the docked island's temple: offerings, blessings, lifting curses (Phase 10)
 	Cargo, // what is in the hold (the user's request, November 28, 2026): on the main menu at sea and in port
+	Captain, // the Start screen's second step: choosing the captain, after the voyage length (the user, December 2, 2026)
 }
 
 // Keyboard and gamepad commands; order matches ACTION in web/index.html.
@@ -224,6 +225,7 @@ Game :: struct {
 	trades:     [ISLAND_MAX]bit_set[Good], // from the seed
 	trade_good: int, // the good open in the Trade submenu, or RATIONS
 	districts:  [ISLAND_MAX]bit_set[District], // from the seed
+	explored:   [EXPLORED_BYTES]u8, // the sea you have seen, a bit a tile (saved from version 18)
 	schools:    [ISLAND_MAX]bit_set[Skill], // what each island teaches, from the seed (training)
 	beaches:    [ISLAND_MAX][Season]Beach, // each island's careening beach by season, from the seed
 	has_business:  [ISLAND_MAX]bool, // a business for sale there, from the seed (Phase 10)
@@ -409,10 +411,16 @@ menu :: proc(g: ^Game) -> (m: Menu) {
 			addf(g, &m, .Begin, int(Profession.Custom), "Set sail (%d left)", points_left(g))
 			return
 		}
-		addf(g, &m, .Length, 0, "Voyage: %s, %d turns", LENGTH_NAMES[g.length], LENGTH_TURNS[g.length])
-		add(g, &m, "Quick start", .Begin, QUICK)
-		for p in Profession.Hunter ..= Profession.Warrior {add(g, &m, PROFESSION_NAMES[p], .Begin, int(p))}
-		add(g, &m, "Custom", .Open, int(Sub.Custom))
+		// Two steps (the user, December 2, 2026: "one dialog for length of game, then a dialog for character
+		// creation"): the voyage length, then the captain.
+		if g.sub == .Captain {
+			add(g, &m, "Quick start", .Begin, QUICK)
+			for p in Profession.Hunter ..= Profession.Warrior {add(g, &m, PROFESSION_NAMES[p], .Begin, int(p))}
+			add(g, &m, "Custom", .Open, int(Sub.Custom))
+			add(g, &m, "Back", .Back)
+			return
+		}
+		for l in LENGTH_ORDER {addf(g, &m, .Length, int(l), "%s, %s turns", LENGTH_TITLES[l], LENGTH_TURN_WORDS[l])}
 		add(g, &m, "Back", .To_Title)
 	case .Docked:
 		if g.sub == .Careen {
@@ -539,7 +547,7 @@ menu :: proc(g: ^Game) -> (m: Menu) {
 			if lots >= 5 {addf(g, &m, .Vendor_Buy, 5, "Buy %d", 5 * VENDOR_LOT)}
 			add(g, &m, "Back", .Back)
 			return
-		case .None, .Heading, .Adjust, .Speed, .Sail, .Head_For, .Dock, .Careen, .Custom, .Encounter:
+		case .None, .Heading, .Adjust, .Speed, .Sail, .Head_For, .Dock, .Careen, .Custom, .Encounter, .Captain:
 		}
 		ds := g.districts[g.docked] if g.docked != NO_ISLAND else {}
 		add(g, &m, "Cast off", .Undock)
@@ -632,7 +640,7 @@ menu :: proc(g: ^Game) -> (m: Menu) {
 			add(g, &m, "Back", .Back)
 		case .Encounter:
 			encounter_menu(g, &m)
-		case .Careen, .Market, .Trade, .Deliveries, .Offer, .Carried, .Carried_Detail, .Vendor, .Alley, .Custom, .Business, .Temple:
+		case .Careen, .Market, .Trade, .Deliveries, .Offer, .Carried, .Carried_Detail, .Vendor, .Alley, .Custom, .Business, .Temple, .Captain:
 			add(g, &m, "Back", .Back)
 		}
 	}
@@ -991,17 +999,15 @@ do_cmd :: proc(g: ^Game, cmd: Cmd, arg: int) {
 		// Choose a captain first; the voyage (and the world) only starts with Begin, so backing out keeps the old one.
 		g.screen = .Start
 		g.sub = .None
-		g.cursor = 0
 		g.spent = {}
+		cursor_on(g, .Length, int(g.length)) // the last length chosen
 	case .Length:
-		if g.screen != .Start || g.sub == .Custom {return}
-		ORDER := [4]Voyage_Length{.Short, .Normal, .Long, .Marathon}
-		k := 0
-		for l, j in ORDER {if l == g.length {k = j}}
-		g.length = ORDER[(k + 1) % 4]
+		if g.screen != .Start || g.sub != .None || arg < 0 || arg > int(max(Voyage_Length)) {return}
+		g.length = Voyage_Length(arg)
 		g.best, g.has_best = g.bests[g.length], g.has_bests[g.length]
+		open(g, .Captain)
 	case .Begin:
-		if g.screen != .Start {return}
+		if g.screen != .Start || (g.sub != .Captain && g.sub != .Custom) {return}
 		if arg == QUICK {
 			r := rng_make(g.next_seed ~ 0x0C_1C_C5_7A)
 			p := Profession(rng_below(&r, 4))
@@ -1251,6 +1257,7 @@ do_cmd :: proc(g: ^Game, cmd: Cmd, arg: int) {
 		g.cursor = 0
 	case .Open:
 		if arg < 0 || arg > int(max(Sub)) {return}
+		if Sub(arg) == .Custom && (g.screen != .Start || g.sub != .Captain) {return} // from the captain step only
 		open(g, Sub(arg))
 	case .Back:
 		#partial switch g.sub {
@@ -1274,6 +1281,10 @@ do_cmd :: proc(g: ^Game, cmd: Cmd, arg: int) {
 		case .Fare: open(g, .Deliveries)
 		case .Passengers: open(g, g.screen == .Docked ? .Deliveries : .Crew)
 		case .Passenger: open(g, .Passengers)
+		case .Custom: open(g, g.screen == .Start ? .Captain : .None)
+		case .Captain:
+			open(g, .None)
+			cursor_on(g, .Length, int(g.length))
 		case: open(g, .None)
 		}
 	case .Set_Heading:
@@ -1771,6 +1782,8 @@ drop_course :: proc(g: ^Game) {
 // going past sightings, and stops alongside its island.
 sail :: proc(g: ^Game, turns: int, until_there := false) {
 	defer report_spoiled(g)
+	lines := 0
+	defer if lines > 0 {logf(g, "Lines brought in %d ration%s.", lines, lines == 1 ? "" : "s")}
 	for t in 0 ..< turns {
 		if g.screen != .Sea {return}
 		if until_there && g.course == NO_ISLAND && g.wreck_course < 0 {return} // the course was lost
@@ -1813,6 +1826,7 @@ sail :: proc(g: ^Game, turns: int, until_there := false) {
 		}
 		g.ship.x, g.ship.y = nx, ny
 		if !tick(g, g.ship.speed > 0) {return}
+		lines += trail_lines(g)
 		if s := look(g); s != NO_ISLAND {
 			sound(g, .Sighted)
 			logf(g, "Sighted %s!", island_name(g, s))

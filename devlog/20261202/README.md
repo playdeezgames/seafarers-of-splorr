@@ -51,3 +51,29 @@ The bot from the third QA pass, 24 worlds a row:
 | The same with Fight it out | 5,291 | 1 |
 | 3 crew, fighting pirates (a round at a time) | 1,729 | 3 |
 | 3 crew, fighting pirates (Fight it out) | 2,066 (was 1,233) | 1 (2 starved) |
+
+# Later the same day: the user's manual QA pass
+
+The user played it themself and sent three findings, planned together and approved:
+
+- **New voyage in two steps** ("there should be one dialog for length of game, then a dialog for character
+  creation"). First "How long a voyage": Short, Normal, Long and Marathon with their turns, each with a card giving
+  its own best, the cursor on the last length chosen. Then "Choose a captain" (Quick start, the four professions,
+  Custom), the chosen voyage named at the top. Esc steps back a dialog at a time: Custom to the captains, the
+  captains to the lengths, the lengths to the title.
+- **Unexplored sea is darker on the chart** ("any place i have not explored should show up darker than the ocean").
+  The game now keeps the sea you have seen, a bit a tile, marked wherever the lookout's circle has been. The chart
+  draws that in ocean blue and the rest dark; islands known from a letter show as land in the dark. **Save version
+  18** adds the 1,800-byte record; older saves load with the sea around the ship and around every island you have
+  docked at marked seen.
+- **The sail settings have a purpose** ("is there any real reason to set speed for the ship? i never change it"). Before,
+  slower sail only made you slower, with the same encounters and fouling every turn. The user chose all four uses,
+  each growing from full sail (none) to quarter sail (all):
+  - storms batter you less: a quarter of the damage at quarter sail, half at half sail;
+  - the hull fouls in proportion to the sail, so about the same a league;
+  - the lookout sees up to 3 tiles further and is up to 40% likelier to see trouble coming in time to steer away;
+  - at half sail or less the crew trail lines and bring in a share of a standing turn's fishing ("Lines brought in 2
+    rations."; the bottom bar says "Lines out").
+  The Set speed menu shows a card with what the highlighted setting does.
+
+148 tests (two new). The bot sails at full sail, and its five rows came out exactly as before (trade and deliver, sloop: median 5,028; 3 crew with Fight it out: 2,066).

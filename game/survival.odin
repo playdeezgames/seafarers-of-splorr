@@ -29,6 +29,21 @@ LENGTH_NAMES := [Voyage_Length]string {
 	.Marathon = "marathon",
 }
 
+// The Start screen's order and names (the user, December 2, 2026: the length has a step of its own).
+LENGTH_ORDER := [4]Voyage_Length{.Short, .Normal, .Long, .Marathon}
+LENGTH_TITLES := [Voyage_Length]string {
+	.Short    = "Short",
+	.Normal   = "Normal",
+	.Long     = "Long",
+	.Marathon = "Marathon",
+}
+LENGTH_TURN_WORDS := [Voyage_Length]string {
+	.Short    = "1,000",
+	.Normal   = "2,500",
+	.Long     = "5,000",
+	.Marathon = "10,000",
+}
+
 turn_limit :: proc(g: ^Game) -> int {return LENGTH_TURNS[g.length]}
 
 // The tons the rations take: a ton for every RATIONS_A_TON or part of one.
@@ -97,7 +112,8 @@ tick :: proc(g: ^Game, under_way: bool) -> bool {
 	plight_turn(g)
 	if g.notoriety > 0 && g.turn % NOTORIETY_FADE == 0 {g.notoriety -= 1}
 	if under_way {
-		for s in Side {g.foul[s] = min(g.foul[s] + foul_per_turn(g), FOUL_MAX)}
+		// In proportion to the sail you carry, so about the same a league (the user, December 2, 2026).
+		for s in Side {g.foul[s] = min(g.foul[s] + (foul_per_turn(g) * g.ship.speed + 50) / 100, FOUL_MAX)}
 	}
 	g.wage_turns = min(g.wage_turns + 1, TURN_MAX)
 	g.turn += 1

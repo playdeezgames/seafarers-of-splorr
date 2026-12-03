@@ -212,6 +212,13 @@ roll :: proc(g: ^Game, s: Skill) -> bool {
 	return 1 + rng_below(&g.rng, 100) <= best(g, s)
 }
 
+roll_plus :: proc(g: ^Game, s: Skill, bonus: int) -> bool {
+	return 1 + rng_below(&g.rng, 100) <= best(g, s) + bonus
+}
+
+// The lookout's bonus to see an encounter coming, slower sail sees more.
+spot_bonus :: proc(g: ^Game) -> int {return int(LOOKOUT_SPOT * sail_slack(g) + 0.5)}
+
 speed_factor :: proc(g: ^Game) -> f32 {
 	return 1 + f32(max(0, best(g, .Navigate) - 20)) / 400
 }
@@ -222,8 +229,21 @@ foul_per_turn :: proc(g: ^Game) -> int {
 }
 
 view_distance :: proc(g: ^Game) -> f32 {
-	return VIEW_DISTANCE + f32(max(0, best(g, .Spot) - 25) / 25)
+	return VIEW_DISTANCE + f32(max(0, best(g, .Spot) - 25) / 25) + LOOKOUT_TILES * sail_slack(g)
 }
+
+// How far below full sail you are, 0 at full and 1 at quarter sail or all stop, while at sea (the user, December 2,
+// 2026: the speeds had no use). Slower sail is safer in storms, fouls less, sees further and can trail lines.
+sail_slack :: proc(g: ^Game) -> f32 {
+	if g.screen != .Sea {return 0}
+	return slack_at(g.ship.speed)
+}
+
+slack_at :: proc(speed: int) -> f32 {return clamp(f32(100 - speed) / 75, 0, 1)}
+
+LOOKOUT_TILES :: 3 // more view at quarter sail
+LOOKOUT_SPOT :: 40 // percent more to see trouble coming at quarter sail
+STORM_EASE :: 0.75 // the share of a storm's battering quarter sail spares you
 
 careen_turns :: proc(g: ^Game) -> int {
 	return CAREEN_TURNS - max(0, best(g, .Repair) - 15) / 17

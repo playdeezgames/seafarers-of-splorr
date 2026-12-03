@@ -40,6 +40,7 @@ DIM :: 0x8a9ab0
 FAINT :: 0x5a6a80
 GOLD :: 0xf5c542
 SEA :: 0x24508a
+UNEXPLORED :: 0x0f2340 // the chart's sea you have not seen
 SEA_FLECK :: 0x3a6aa8
 DEEP :: 0x0e1a2e
 PANEL :: 0x141c2a
@@ -209,6 +210,7 @@ draw :: proc(g: ^game.Game) {
 		box_view()
 		if g.screen == .Docked && (g.sub == .Offer || g.sub == .Carried_Detail) {draw_letter(g)}
 		if g.sub == .Encounter && g.foe.kind != .None && !g.battle.on {draw_encounter(g)}
+		if g.screen == .Sea && g.sub == .Speed {draw_sail_card(g)}
 		if g.sub == .Ships {draw_ships(g)}
 		if g.sub == .Fittings {draw_fittings(g)}
 		if g.sub == .Fare && g.pick < g.n_fare_offers {draw_passage(g, g.fare_offers[g.pick], false)}
@@ -409,7 +411,19 @@ draw_island_names :: proc(g: ^game.Game, x0, y0, ppt: f32, bar_top, bar_bottom: 
 // The whole world at two pixels a tile: charted land, the ship and its view.
 draw_chart :: proc(g: ^game.Game) {
 	S :: f32(2)
-	fill_rect(0, 0, game.PANEL_X / SEA_SCALE, game.LOGICAL_H / SEA_SCALE, SEA, 1)
+	// Unexplored sea darker than the ocean (the user, December 2, 2026); explored runs drawn a row at a time.
+	fill_rect(0, 0, game.PANEL_X / SEA_SCALE, game.LOGICAL_H / SEA_SCALE, UNEXPLORED, 1)
+	for ty in 0 ..< game.WORLD_SIZE {
+		run := -1
+		for tx in 0 ..= game.WORLD_SIZE {
+			seen := tx < game.WORLD_SIZE && game.explored_at(g, tx, ty)
+			if seen && run < 0 {run = tx}
+			if !seen && run >= 0 {
+				fill_rect(f32(run) * S, f32(ty) * S, f32(tx - run) * S, S, SEA, 1)
+				run = -1
+			}
+		}
+	}
 	for ty in 0 ..< game.WORLD_SIZE {
 		for tx in 0 ..< game.WORLD_SIZE {
 			if i := game.land_at(g, tx, ty); i != game.NO_ISLAND && g.islands[i].charted {
@@ -691,7 +705,7 @@ draw_hud :: proc(g: ^game.Game) -> f32 {
 	} else {
 		// The fishing where you are (the QA pass): the crew can tell, though the grounds are on no chart.
 		w := game.waters_here(g)
-		draw_text(330, y - 4, fmt.bprintf(buf[:], "Fishing %s", game.WATERS_NAMES[w]), w == .Good ? GOLD : (w == .Fair ? WHITE : DIM), 1, false)
+		draw_text(game.lines_out(g) ? 312 : 330, y - 4, fmt.bprintf(buf[:], game.lines_out(g) ? "Lines out, %s" : "Fishing %s", game.WATERS_NAMES[w]), w == .Good ? GOLD : (w == .Fair ? WHITE : DIM), 1, false)
 	}
 	return bar
 }
@@ -725,6 +739,34 @@ draw_skills :: proc(skills: [game.Skill]int, x, y0: f32) {
 		fill_rect(x + 96, y - 6, 100, 4, DEEP, 1)
 		fill_rect(x + 96, y - 6, f32(v), 4, raised ? GOLD : FAINT, 1)
 		y += 14
+	}
+}
+
+// What the highlighted sail setting does (the user, December 2, 2026: the speeds needed a purpose).
+draw_sail_card :: proc(g: ^game.Game) {
+	m := game.menu(g)
+	if g.cursor >= m.n || m.items[g.cursor].cmd != .Set_Speed {return}
+	speed := m.items[g.cursor].arg
+	X, Y, W, H :: 12, 52, 216, 120
+	fill_rect(X + 3, Y + 3, W, H, 0x000000, 0.4)
+	fill_rect(X, Y, W, H, PANEL, 0.96)
+	fill_rect(X, Y, W, 1, EDGE, 1)
+	buf: [64]u8
+	slack := game.slack_at(speed)
+	draw_text(X + 8, Y + 16, m.items[g.cursor].label, GOLD, 1, false)
+	draw_text(X + 8, Y + 30, speed == 0 ? "Hove to: no way on" : fmt.bprintf(buf[:], "%d%% of the speed", speed), DIM, 1, false)
+	y := f32(Y + 50)
+	line :: proc(y: ^f32, text: string, colour: u32) {
+		draw_text(X + 8, y^, text, colour, 1, false)
+		y^ += 14
+	}
+	line(&y, fmt.bprintf(buf[:], "Storms: about %d%% of the battering", int(math.round((1 - game.STORM_EASE * slack) * 100))), slack > 0 ? WHITE : DIM)
+	line(&y, speed == 0 ? "Fouling: none" : fmt.bprintf(buf[:], "Fouling: %d%% a turn", speed), slack > 0 ? WHITE : DIM)
+	line(&y, fmt.bprintf(buf[:], "Lookout: +%.1f tiles, +%d%% to see trouble", game.LOOKOUT_TILES * slack, int(game.LOOKOUT_SPOT * slack + 0.5)), slack > 0 ? WHITE : DIM)
+	if speed > 0 && speed <= game.LINES_SPEED {
+		line(&y, fmt.bprintf(buf[:], "Lines out: about %.1f rations a turn here", game.fish_expected(g) * f32(100 - speed) / 100), GOLD)
+	} else {
+		line(&y, speed == 0 ? "Lines: use Fish a turn" : "Lines: at half sail or less", DIM)
 	}
 }
 
@@ -976,9 +1018,15 @@ draw_start :: proc(g: ^game.Game) {
 		draw_text(X + 8, Y + 16, "Quick start", GOLD, 1, false)
 		draw_text_wrapped(X + 8, Y + 34, W - 16, "A captain of a profession chosen for you, sailing alone. Hire crew in any port with a tavern; pay them when you dock.", WHITE)
 	} else if item.cmd == .Length {
+		// The length step (the user, December 2, 2026): the highlighted length and its own best.
+		l := game.Voyage_Length(item.arg)
+		draw_text(X + 8, Y + 16, fmt.bprintf(buf[:], "A %s voyage", game.LENGTH_NAMES[l]), GOLD, 1, false)
+		draw_text(X + 8, Y + 30, fmt.bprintf(buf[:], "%s turns", game.LENGTH_TURN_WORDS[l]), DIM, 1, false)
+		draw_text_wrapped(X + 8, Y + 52, W - 16, "You retire when the turns run out, scored on what you are worth. Each length keeps its own best.", WHITE)
+		if g.has_bests[l] {draw_text(X + 8, Y + 186, fmt.bprintf(buf[:], "Best %s voyage: %d", game.LENGTH_NAMES[l], g.bests[l]), DIM, 1, false)}
+	} else if item.cmd == .To_Title {
 		draw_text(X + 8, Y + 16, "How long a voyage", GOLD, 1, false)
-		draw_text_wrapped(X + 8, Y + 34, W - 16, "Short 1,000 turns, normal 2,500, long 5,000 or a marathon of 10,000. You retire at the end; each length keeps its own best. Enter to change.", WHITE)
-		if g.has_best {draw_text(X + 8, Y + 186, fmt.bprintf(buf[:], "Best %s voyage: %d", game.LENGTH_NAMES[g.length], g.best), DIM, 1, false)}
+		draw_text_wrapped(X + 8, Y + 34, W - 16, "Choose a length, then a captain. Back to the title from here.", WHITE)
 	} else if item.cmd == .Open {
 		draw_text(X + 8, Y + 16, "Custom", GOLD, 1, false)
 		draw_text_wrapped(X + 8, Y + 34, W - 16, "Spend 120 points across the eight skills yourself.", WHITE)
@@ -1051,8 +1099,12 @@ draw_panel :: proc(g: ^game.Game) {
 	switch g.screen {
 	case .Start:
 		draw_text(tx, 14, "A new voyage", GOLD, 1, false)
-		draw_text(tx, 28, g.sub == .Custom ? "Spend your points" : "Choose a captain", WHITE, 1, false)
-		draw_text(tx, 42, "Esc to go back", DIM, 1, false)
+		draw_text(tx, 28, g.sub == .Custom ? "Spend your points" : (g.sub == .Captain ? "Choose a captain" : "How long a voyage"), WHITE, 1, false)
+		if g.sub == .None {
+			draw_text(tx, 42, "Esc to go back", DIM, 1, false)
+		} else {
+			draw_text(tx, 42, fmt.bprintf(buf[:], "%s voyage, %s turns", game.LENGTH_TITLES[g.length], game.LENGTH_TURN_WORDS[g.length]), DIM, 1, false)
+		}
 	case .Title:
 		draw_text(x0 + 160, 18, "SEAFARERS", GOLD, 1, true)
 		draw_text(x0 + 160, 32, "of SPLORR!!", WHITE, 1, true)

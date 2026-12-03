@@ -63,6 +63,24 @@ fish_expected :: proc(g: ^Game) -> f32 {
 	return 1 + richness(g, g.ship.x, g.ship.y) * (6 + f32(best(g, .Track)) / 10)
 }
 
+// Lines out: at half sail or less the crew trail lines under way, catching that share of a standing turn's fishing
+// (the user, December 2, 2026). Rolled on the weather's dice, so the encounters are not moved.
+LINES_SPEED :: 50
+
+lines_out :: proc(g: ^Game) -> bool {return g.screen == .Sea && g.ship.speed > 0 && g.ship.speed <= LINES_SPEED}
+
+lines_expected :: proc(g: ^Game) -> f32 {
+	if !lines_out(g) {return 0}
+	return fish_expected(g) * f32(100 - g.ship.speed) / 100
+}
+
+// A turn under way with lines out. Returns the rations stowed.
+trail_lines :: proc(g: ^Game) -> int {
+	if !lines_out(g) {return 0}
+	n := rng_below(&g.weather, int(2 * lines_expected(g)) + 1)
+	return stow_rations(g, n)
+}
+
 // A turn's fishing: the catch (what fits in the hold), then the turn passes. Returns the rations caught.
 fish :: proc(g: ^Game) -> int {
 	e := fish_expected(g)

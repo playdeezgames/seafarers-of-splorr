@@ -154,8 +154,34 @@ bearing_to :: proc(g: ^Game, i: int) -> int {
 	return wrap_heading(int(math.round(deg)))
 }
 
-// Charts every island with land in view. Returns the last island newly charted, or NO_ISLAND.
+// The sea you have seen, a bit a tile (the user, December 2, 2026: unexplored sea darker on the chart).
+EXPLORED_BYTES :: WORLD_SIZE * WORLD_SIZE / 8
+#assert(WORLD_SIZE * WORLD_SIZE % 8 == 0)
+
+explored_at :: proc(g: ^Game, x, y: int) -> bool {
+	if x < 0 || y < 0 || x >= WORLD_SIZE || y >= WORLD_SIZE {return false}
+	k := y * WORLD_SIZE + x
+	return g.explored[k / 8] & (1 << uint(k % 8)) != 0
+}
+
+// Marks every tile within r of (cx, cy) explored.
+explore_circle :: proc(g: ^Game, cx, cy, r: f32) {
+	for ty in max(0, int(cy - r) - 1) ..= min(WORLD_SIZE - 1, int(cy + r) + 1) {
+		for tx in max(0, int(cx - r) - 1) ..= min(WORLD_SIZE - 1, int(cx + r) + 1) {
+			dx, dy := f32(tx) + 0.5 - cx, f32(ty) + 0.5 - cy
+			if dx * dx + dy * dy > r * r {continue}
+			k := ty * WORLD_SIZE + tx
+			g.explored[k / 8] |= 1 << uint(k % 8)
+		}
+	}
+}
+
+explore_around :: proc(g: ^Game) {explore_circle(g, g.ship.x, g.ship.y, view_distance(g))}
+
+// Charts every island with land in view, and marks the sea in view explored. Returns the last island newly charted,
+// or NO_ISLAND.
 look :: proc(g: ^Game) -> int {
+	explore_around(g)
 	sighted := NO_ISLAND
 	for i in 0 ..< g.n_islands {
 		if g.islands[i].charted {continue}

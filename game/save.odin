@@ -6,6 +6,10 @@ import "core:math"
 // world is rebuilt from the seed, so a new generator makes an old save describe a different sea). An older version is
 // refused with Load_Error.Version and the page says so.
 //
+// Version 18 (December 2, 2026) is version 17 followed by:
+//  EXPLORED_BYTES  the sea you have seen, a bit a tile, row by row from the top left (bit k % 8 of byte k / 8)
+// Older versions load with the sea in view of the ship and of every island you have docked at explored.
+//
 // Version 17 (the third QA pass, November 30, 2026) is version 16 followed by:
 //  u8          a ship's cat aboard (0 or 1)
 // Older versions load without a cat, and with any rats above the new RATS_MAX (100, down from 250) cut to it.
@@ -127,7 +131,7 @@ import "core:math"
 // 34  u8     speed (percent)
 // 35  u8     docked island, 255 at sea
 // 36  u64    charted islands, bit i for island i
-SAVE_VERSION :: 17
+SAVE_VERSION :: 18
 SAVE_V4_SIZE :: 82 + ISLAND_MAX * len(Commodity) * 4
 SAVE_V5_SIZE :: SAVE_V4_SIZE + 2 * (1 + 12 * 3) + 1 + 2
 SAVE_V6_SIZE :: SAVE_V5_SIZE + ISLAND_MAX * (2 + 2 * LAND_GOODS)
@@ -146,7 +150,8 @@ SAVE_V13_SIZE :: SAVE_V12_SIZE + ISLAND_MAX + 8 + 2 * ISLAND_MAX + 2 * len(Demig
 SAVE_V14_SIZE :: SAVE_V13_SIZE + WRECKS + 1 + 1 + 5 + 1
 SAVE_V15_SIZE :: SAVE_V14_SIZE + 1 + 2 * ISLAND_MAX + LAND_GOODS + 3 + 4 * ISLAND_MAX
 SAVE_V16_SIZE :: SAVE_V15_SIZE + 2 * ISLAND_MAX + 8
-SAVE_SIZE :: SAVE_V16_SIZE + 1
+SAVE_V17_SIZE :: SAVE_V16_SIZE + 1
+SAVE_SIZE :: SAVE_V17_SIZE + EXPLORED_BYTES
 NOT_SEEN :: 0xFFFF
 PRICE_MAX :: 60_000
 SAVE_V3_SIZE :: 58
@@ -305,6 +310,7 @@ save_encode :: proc(g: ^Game, buf: ^[SAVE_SIZE]u8) {
 	}
 	put_u64(buf[at16 + 2 * ISLAND_MAX:], bad)
 	buf[SAVE_V16_SIZE] = g.cat ? 1 : 0
+	copy(buf[SAVE_V17_SIZE:], g.explored[:])
 	at := 82
 	for i in 0 ..< ISLAND_MAX {
 		for c in Commodity {
@@ -321,7 +327,7 @@ save_decode :: proc(g: ^Game, data: []u8) -> Load_Error {
 	if data[0] != 'S' || data[1] != 'O' || data[2] != 'S' {return .Magic}
 	version := data[3]
 	if version < 2 || version > SAVE_VERSION {return .Version} // before the size: versions differ in size
-	sizes := [18]int{0, 0, SAVE_V2_SIZE, SAVE_V3_SIZE, SAVE_V4_SIZE, SAVE_V5_SIZE, SAVE_V6_SIZE, SAVE_V7_SIZE, SAVE_V8_SIZE, SAVE_V9_SIZE, SAVE_V10_SIZE, SAVE_V11_SIZE, SAVE_V12_SIZE, SAVE_V13_SIZE, SAVE_V14_SIZE, SAVE_V15_SIZE, SAVE_V16_SIZE, SAVE_SIZE}
+	sizes := [19]int{0, 0, SAVE_V2_SIZE, SAVE_V3_SIZE, SAVE_V4_SIZE, SAVE_V5_SIZE, SAVE_V6_SIZE, SAVE_V7_SIZE, SAVE_V8_SIZE, SAVE_V9_SIZE, SAVE_V10_SIZE, SAVE_V11_SIZE, SAVE_V12_SIZE, SAVE_V13_SIZE, SAVE_V14_SIZE, SAVE_V15_SIZE, SAVE_V16_SIZE, SAVE_V17_SIZE, SAVE_SIZE}
 	if len(data) != sizes[version] {return .Size}
 	turn := get_u32(data[20:])
 	turn_saved := turn
@@ -640,6 +646,16 @@ save_decode :: proc(g: ^Game, data: []u8) -> Load_Error {
 	if version >= 17 {
 		if data[SAVE_V16_SIZE] > 1 {return .Range}
 		t.cat = data[SAVE_V16_SIZE] == 1
+	}
+	if version >= 18 {
+		copy(t.explored[:], data[SAVE_V17_SIZE:SAVE_SIZE])
+	} else {
+		// Before the record: what the ship and the islands you have docked at can see.
+		t.explored = {}
+		explore_around(t)
+		for i in 0 ..< t.n_islands {
+			if t.seen[i].turn != NEVER_SEEN {explore_circle(t, f32(t.islands[i].x) + 0.5, f32(t.islands[i].y) + 0.5, view_distance(t) + 2)}
+		}
 	}
 	if int(turn) >= turn_limit(t) {return .Range}
 	if version >= 15 && hold_used(t) > hold_tons(t) {return .Range} // after the ship, cargo and rations are read (rations took no space before)
