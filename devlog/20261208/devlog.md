@@ -1,6 +1,6 @@
 # Seafarers of SPLORR!!, in your browser
 
-*Draft for December 8, 2026 (not for the post: this line). Post type: Major update or launch. Picture: itch's hosted copy of `05-sea.png`. Needs the user's approval before it is posted.*
+*Draft for December 8, 2026 (not for the post: this line). Post type: Major update or launch. Picture: itch's hosted copy of `05-sea.png`. Approved by the user December 4, 2026 ("Approve the draft").*
 
 This page used to hold the 2021 Seafarers of SPLORR!!, a C and C++ game for Windows, macOS and Linux. Before that there was Seafarers of SPLORR!! Classic, an F# console game from 2020. Both are now one game, and it runs in the browser.
 
