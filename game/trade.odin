@@ -227,12 +227,6 @@ hold_used :: proc(g: ^Game) -> int {
 	return t
 }
 
-cargo_value :: proc(g: ^Game) -> int {
-	v := 0
-	for good in Good {v += g.cargo[good] * base_value(good)}
-	return v
-}
-
 nudge :: proc(m: ^[Commodity]int, recipe: [Commodity]int, sign: int) {
 	for c in Commodity {m[c] = clamp(m[c] + sign * recipe[c] * IMPACT, MARKET_MIN, MARKET_MAX)}
 }

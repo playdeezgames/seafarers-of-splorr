@@ -84,8 +84,6 @@ TUTORIAL_DONE_TEXT :: "That's the basics! Retire as rich as you can: when the tu
 @(private = "file")
 tutorial_backup: Game
 
-tutorial_on :: proc(g: ^Game) -> bool {return g.tutorial > 0}
-
 // The step's choice: its command and arg. ok is false off the steps (and on the last card).
 tutorial_target :: proc(g: ^Game) -> (cmd: Cmd, arg: int, ok: bool) {
 	if g.tutorial < 1 || g.tutorial > len(TUTORIAL_STEPS) {return}

@@ -210,15 +210,6 @@ diver :: proc(g: ^Game) -> int {
 
 dive_chance :: proc(g: ^Game) -> int {return min(DIVE_BASE + g.crew[diver(g)].skills[.Spot] / 2, DIVE_MOST)}
 
-bell_word :: proc(g: ^Game) -> string {
-	switch g.bell {
-	case .None: return "no diving bell"
-	case .Sound: return "diving bell sound"
-	case .Damaged: return "diving bell damaged"
-	}
-	return ""
-}
-
 // At a shipyard: buy a diving bell, or mend a damaged one. Returns the cost paid (0 when refused).
 buy_bell :: proc(g: ^Game) -> int {
 	if !at_shipyard(g) || g.bell == .Sound {return 0}
